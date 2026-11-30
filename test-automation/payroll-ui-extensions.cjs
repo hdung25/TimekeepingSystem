@@ -141,7 +141,7 @@ module.exports=async function({env,admin,employee,dualEmployee,origin,month,reco
   await record('canonical-report-attendance-stats',{...await snapshot(admin),stats:await admin.evaluate(()=>Object.fromEntries(['worked-shifts','vp-shifts','vdx-shifts','vkp-shifts','late-shifts'].map(k=>[k,document.getElementById('modal-stat-'+k)?.innerText]))),screenshot:await shot(admin,'attendance-stats')});
   await employee.reload({waitUntil:'domcontentloaded'});
   await employee.waitForFunction(()=>window.__TDT_CORE_BOOTSTRAP_READY__ && typeof ChartService!=='undefined',{timeout:30000});
-  await employee.waitForFunction(()=>!!ChartService._cache['schedules_2026-09_all'],{timeout:30000});
+  await employee.waitForFunction(()=>!!(ChartService._cache['schedules_2026-09_all']||ChartService._cache['staff_schedules_2026-09_audit-teacher']),{timeout:30000});
   const chartEvidence=await employee.evaluate(async m=>{
     const data=await ChartService.loadMonthData(m,'audit-teacher');
     const own=await DBService.getMonthlyAttendance(m,'audit-teacher',true,{strict:true});

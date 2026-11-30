@@ -75,13 +75,116 @@ const ChartService = {
     },
 
     // ===== MASTER: Load all data at once for a month =====
+    // Có userId (Bảng cá nhân): chỉ cần lịch của chính người đó tới hôm nay và không cần danh
+    // sách nhân sự → xem _getStaffMonthSchedules. Không có userId (thống kê quản lý): như cũ.
     loadMonthData: async (monthStr, userId = null) => {
+        if (userId) {
+            const [allLogs, schedules] = await Promise.all([
+                ChartService._getAllMonthAttendance(monthStr, userId),
+                ChartService._getStaffMonthSchedules(monthStr, userId)
+            ]);
+            return { allLogs, schedules, users: [] };
+        }
         const [allLogs, schedules, users] = await Promise.all([
             ChartService._getAllMonthAttendance(monthStr, userId),
             ChartService._getAllMonthSchedules(monthStr),
             ChartService._getCachedUsers()
         ]);
         return { allLogs, schedules, users };
+    },
+
+    _STAFF_SCHEDULE_CACHE_VERSION: 1,
+    _STAFF_SCHEDULE_CACHE_MAX_AGE_MS: 3 * 60 * 60 * 1000,
+
+    _localDateKey: (date = new Date()) =>
+        `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+
+    // Chỉ giữ các lớp người đó được xếp/nhận (cùng phép lọc với thống kê đúng giờ).
+    _assignedRowsByDay: (schedules, userId, keepDay = () => true) => {
+        const sections = ['morning1', 'morning2', 'afternoon1', 'afternoon2', 'evening1', 'evening2'];
+        const days = {};
+        Object.entries(schedules || {}).forEach(([dateKey, day]) => {
+            if (!keepDay(dateKey)) return;
+            const kept = {};
+            sections.forEach(sec => {
+                const rows = (day?.[sec] || []).filter(cls => ChartService._getRegisteredClasses({ [sec]: [cls] }, userId).length > 0);
+                if (rows.length) kept[sec] = rows;
+            });
+            days[dateKey] = kept;
+        });
+        return days;
+    },
+
+    // Bảng cá nhân mở rất nhiều lần mỗi ngày. Trước đây mỗi lần đọc lại lịch CẢ THÁNG của
+    // 3 cơ sở (kể cả ngày tương lai, ≈220 lượt đọc). Nay: chỉ tới hôm nay; các ngày đã qua
+    // được nhớ trên máy tối đa 3 giờ (trong cùng ngày) → lần mở sau chỉ đọc lịch hôm nay.
+    // Chỉ dùng cho biểu đồ/thống kê hiển thị; không có gì được ghi hay tính lương từ đây.
+    _getStaffMonthSchedules: async (monthStr, userId) => {
+        const cacheKey = ChartService._getCacheKey('staff_schedules', monthStr, userId);
+        if (ChartService._cache[cacheKey]) return ChartService._cache[cacheKey];
+        const today = ChartService._localDateKey();
+        const todayMonth = today.slice(0, 7);
+        if (monthStr > todayMonth) return {};
+        const until = monthStr === todayMonth ? today : '';
+        const storeKey = `chart_staff_sched_${userId}_${monthStr}`;
+        const promise = (async () => {
+            let stored = null;
+            try { stored = JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (_) { stored = null; }
+            const usable = stored && stored.v === ChartService._STAFF_SCHEDULE_CACHE_VERSION && stored.savedOn === today &&
+                Date.now() - Number(stored.savedAt || 0) < ChartService._STAFF_SCHEDULE_CACHE_MAX_AGE_MS &&
+                stored.days && typeof stored.days === 'object';
+            try {
+                let schedules;
+                if (usable && until) {
+                    // Đọc lại mọi ngày từ ngày cuối đã nhớ (không kể) tới hôm nay.
+                    const readCache = new Map();
+                    const missing = [];
+                    const lastDay = Number(until.slice(8, 10));
+                    for (let d = 1; d <= lastDay; d++) {
+                        const dateKey = `${monthStr}-${String(d).padStart(2, '0')}`;
+                        if (dateKey === today || !stored.days[dateKey]) missing.push(dateKey);
+                    }
+                    const fetched = {};
+                    await Promise.all(missing.flatMap(dateKey => ['cs1', 'cs2', 'cs3'].map(branch =>
+                        DBService.getSchedule(`${branch}__${dateKey}`, { readCache }).then(data => {
+                            const day = (fetched[dateKey] ||= {});
+                            Object.entries(data || {}).forEach(([sec, rows]) => {
+                                if (!Array.isArray(rows)) return;
+                                day[sec] = (day[sec] || []).concat(rows.map((row, idx) => ({ ...row, _branch: branch, _compositeKey: `${branch}__${dateKey}`, _originalIndex: idx })));
+                            });
+                        }))));
+                    schedules = { ...stored.days, ...ChartService._assignedRowsByDay(fetched, userId) };
+                } else {
+                    const full = await DBService.getMonthlySchedule(monthStr, until ? { untilDateKey: until } : {});
+                    schedules = ChartService._assignedRowsByDay(full, userId);
+                }
+                try {
+                    const pastDays = {};
+                    Object.keys(schedules).forEach(dateKey => { if (dateKey < today) pastDays[dateKey] = schedules[dateKey]; });
+                    localStorage.setItem(storeKey, JSON.stringify({
+                        v: ChartService._STAFF_SCHEDULE_CACHE_VERSION, savedOn: today,
+                        savedAt: usable ? stored.savedAt : Date.now(), days: pastDays
+                    }));
+                    ChartService._pruneStaffScheduleCache(storeKey);
+                } catch (_) { /* bộ nhớ máy đầy: chỉ mất phần nhớ đệm */ }
+                return schedules;
+            } catch (e) {
+                console.error('[ChartService] Staff schedules error:', e);
+                delete ChartService._cache[cacheKey];
+                return {};
+            }
+        })();
+        ChartService._cache[cacheKey] = promise;
+        return promise;
+    },
+
+    _pruneStaffScheduleCache: (keepKey) => {
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+                const key = localStorage.key(i);
+                if (key && key.startsWith('chart_staff_sched_') && key !== keepKey) localStorage.removeItem(key);
+            }
+        } catch (_) { /* ignore */ }
     },
 
     _getCachedUsers: async () => {

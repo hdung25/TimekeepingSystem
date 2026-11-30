@@ -2157,6 +2157,13 @@ const DBService = {
         if (Array.isArray(options.prefetchedRegistrations)) {
             return options.prefetchedRegistrations.filter(item => String(item?.scheduleKey || '') === String(compositeKey));
         }
+        // Cùng một lần dựng trang (readCache) đọc nhiều ngày: gom thành MỘT truy vấn cho cả
+        // tháng của cơ sở (quản lý) hoặc mọi đăng ký của chính mình (nhân viên) thay vì một
+        // truy vấn mỗi ngày × cơ sở (≈90 lượt đọc / lần mở Bảng cá nhân, Bảng công).
+        if (options.readCache instanceof Map) {
+            const shared = await DBService._prefetchScheduleRegistrations(compositeKey, options);
+            if (Array.isArray(shared)) return shared.filter(item => String(item?.scheduleKey || '') === String(compositeKey));
+        }
         const userId = String(localStorage.getItem('currentUserId') || '').trim();
         if (!userId) return [];
         let roles = [];
@@ -2189,6 +2196,47 @@ const DBService = {
             console.warn('[ScheduleRegistration] Could not load registrations:', error);
             return [];
         }
+    },
+
+    // Trả về mảng đăng ký dùng chung cho readCache, hoặc null để rơi về cách đọc từng ngày.
+    // Kết quả giống hệt truy vấn từng ngày: quản lý thấy mọi đăng ký của ngày đó, nhân viên
+    // chỉ thấy của mình (lọc theo scheduleKey ở nơi gọi).
+    _prefetchScheduleRegistrations: (compositeKey, options = {}) => {
+        const readCache = options.readCache;
+        const { branch, dateKey } = DBService._parseBranchKey(compositeKey);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return Promise.resolve(null);
+        const userId = String(localStorage.getItem('currentUserId') || '').trim();
+        if (!userId) return Promise.resolve(null);
+        let roles = [];
+        try {
+            const stored = localStorage.getItem('currentRole') || '';
+            const parsed = JSON.parse(stored);
+            roles = Array.isArray(parsed) ? parsed : [stored];
+        } catch (error) {
+            roles = [localStorage.getItem('currentRole') || ''];
+        }
+        const canReadAll = roles.some(role => ['admin', 'senior_assistant', 'assistant'].includes(role));
+        const month = dateKey.slice(0, 7);
+        const source = options.source === 'server' ? 'server' : 'default';
+        const key = canReadAll
+            ? `__schedule_registrations__all__${branch}__${month}__${source}`
+            : `__schedule_registrations__own__${userId}__${source}`;
+        if (!readCache.has(key)) {
+            readCache.set(key, (async () => {
+                try {
+                    const collection = db.collection('schedule_registrations');
+                    const query = canReadAll
+                        ? collection.where('scheduleKey', '>=', `${branch}__${month}-01`).where('scheduleKey', '<=', `${branch}__${month}-31`)
+                        : collection.where('userId', '==', userId);
+                    const snapshot = source === 'server' ? await query.get({ source: 'server' }) : await query.get();
+                    return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                } catch (error) {
+                    if (source === 'server' && !canReadAll) throw error;
+                    return null; // quyền/vai trò cũ: đọc từng ngày như trước
+                }
+            })());
+        }
+        return readCache.get(key);
     },
 
     _attachScheduleRegistrations: async (compositeKey, data, options = {}) => {
@@ -2723,7 +2771,9 @@ const DBService = {
         return promise;
     },
 
-    getMonthlySchedule: async (monthStr) => {
+    // options.untilDateKey: chỉ đọc tới ngày đó (thống kê cá nhân không cần ngày tương lai).
+    // Mọi ngày dùng chung một readCache: manifest/lịch mẫu và đăng ký ca chỉ đọc một lần.
+    getMonthlySchedule: async (monthStr, options = {}) => {
         try {
             const [yearStr, monthNumStr] = monthStr.split('-');
             const year = parseInt(yearStr, 10);
@@ -2732,13 +2782,16 @@ const DBService = {
             
             const BRANCHES = ['cs1', 'cs2', 'cs3'];
             const schedulePromises = [];
+            const readCache = options.readCache instanceof Map ? options.readCache : new Map();
+            const until = /^\d{4}-\d{2}-\d{2}$/.test(String(options.untilDateKey || '')) ? options.untilDateKey : '';
             
             for (let d = 1; d <= daysInMonth; d++) {
                 const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                if (until && dateKey > until) break;
                 BRANCHES.forEach(branch => {
                     const compositeKey = `${branch}__${dateKey}`;
                     schedulePromises.push(
-                        DBService.getSchedule(compositeKey).then(data => ({ date: dateKey, data: data || {}, branch, compositeKey }))
+                        DBService.getSchedule(compositeKey, { readCache }).then(data => ({ date: dateKey, data: data || {}, branch, compositeKey }))
                     );
                 });
             }
@@ -2869,26 +2922,85 @@ const DBService = {
         return promise;
     },
 
+    // ===== Danh mục môn: nhớ đệm trên máy có kiểm phiên bản =====
+    // Mỗi lần mở Chấm công / Lịch / Chấm bù trước đây đọc lại cả 90 môn. Mọi lệnh ghi môn
+    // (4 hàm bên dưới, chỉ Admin) ghi kèm settings/catalog_versions trong CÙNG batch; trang
+    // chỉ cần đọc 1 tài liệu dấu phiên bản, khớp thì dùng bản đã nhớ. Bản nhớ tự hết hạn
+    // sau 12 giờ để cả thay đổi ngoài app (sửa tay trên Firebase) cũng được cập nhật.
+    _SUBJECT_CATALOG_STORE_KEY: 'subjects_catalog_v1',
+    _SUBJECT_CATALOG_MAX_AGE_MS: 12 * 60 * 60 * 1000,
+
+    _stampSubjectCatalog: (batch) => {
+        const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        batch.set(db.collection('settings').doc('catalog_versions'), {
+            subjectsNonce: nonce,
+            subjectsUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        try { localStorage.removeItem(DBService._SUBJECT_CATALOG_STORE_KEY); } catch (_) { /* ignore */ }
+    },
+
+    // Danh sách môn cho màn hình hiển thị/biểu mẫu (không dùng cho tính lương — Bảng Công
+    // vẫn đọc thẳng từ máy chủ). Lỗi bất kỳ ở phần nhớ đệm → đọc máy chủ như trước.
+    getSubjectsShared: async () => {
+        const cacheKey = 'subjects_shared';
+        if (DBService._cache[cacheKey]) return DBService._cache[cacheKey];
+        const promise = (async () => {
+            let nonce = null;
+            try {
+                const stamp = await db.collection('settings').doc('catalog_versions').get({ source: 'server' });
+                nonce = String((stamp.exists && stamp.data()?.subjectsNonce) || 'none');
+            } catch (error) {
+                nonce = null;
+            }
+            if (nonce) {
+                try {
+                    const stored = JSON.parse(localStorage.getItem(DBService._SUBJECT_CATALOG_STORE_KEY) || 'null');
+                    if (stored && stored.nonce === nonce && Array.isArray(stored.list) &&
+                        Date.now() - Number(stored.savedAt || 0) < DBService._SUBJECT_CATALOG_MAX_AGE_MS) {
+                        return stored.list;
+                    }
+                } catch (_) { /* hỏng bản nhớ: đọc lại */ }
+            }
+            const list = await DBService.getSubjects(true);
+            if (nonce && Array.isArray(list) && list.length) {
+                try {
+                    localStorage.setItem(DBService._SUBJECT_CATALOG_STORE_KEY, JSON.stringify({ nonce, savedAt: Date.now(), list }));
+                } catch (_) { /* bộ nhớ đầy */ }
+            }
+            return list;
+        })();
+        DBService._cache[cacheKey] = promise;
+        promise.catch(() => { delete DBService._cache[cacheKey]; });
+        return promise;
+    },
+
     saveSubject: async (data) => {
         try {
             let resId;
+            const batch = db.batch();
             if (data.id) {
                 const { id, ...rest } = data;
-                await db.collection('subjects').doc(id).set(rest, { merge: true });
+                batch.set(db.collection('subjects').doc(id), rest, { merge: true });
                 resId = data.id;
             } else {
-                const ref = await db.collection('subjects').add({ ...data, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+                const ref = db.collection('subjects').doc();
+                batch.set(ref, { ...data, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
                 resId = ref.id;
             }
-            DBService._invalidate('subjects_all');
+            DBService._stampSubjectCatalog(batch);
+            await batch.commit();
+            DBService._invalidate('subjects_');
             return resId;
         } catch (e) { console.error('saveSubject error:', e); throw e; }
     },
 
     deleteSubject: async (id) => {
         try {
-            await db.collection('subjects').doc(id).delete();
-            DBService._invalidate('subjects_all');
+            const batch = db.batch();
+            batch.delete(db.collection('subjects').doc(id));
+            DBService._stampSubjectCatalog(batch);
+            await batch.commit();
+            DBService._invalidate('subjects_');
         } catch (e) { console.error('deleteSubject error:', e); throw e; }
     },
 
@@ -2902,8 +3014,9 @@ const DBService = {
             list.forEach(({ id, ...fields }) => {
                 batch.set(db.collection('subjects').doc(id), fields, { merge: true });
             });
+            DBService._stampSubjectCatalog(batch);
             await batch.commit();
-            DBService._invalidate('subjects_all');
+            DBService._invalidate('subjects_');
             return list.length;
         } catch (e) { console.error('saveSubjectsBatch error:', e); throw e; }
     },
@@ -2916,8 +3029,9 @@ const DBService = {
         try {
             const batch = db.batch();
             list.forEach(id => { batch.delete(db.collection('subjects').doc(id)); });
+            DBService._stampSubjectCatalog(batch);
             await batch.commit();
-            DBService._invalidate('subjects_all');
+            DBService._invalidate('subjects_');
             return list.length;
         } catch (e) { console.error('deleteSubjectsBatch error:', e); throw e; }
     },
@@ -9123,7 +9237,7 @@ const DBService = {
             DBService.getOvertimeRequestsForStaff(staffId, monthStr),
             DBService.getBonus10RequestsForStaff(staffId, monthStr),
             DBService.getMonthlySalarySettings(staffId, monthStr),
-            DBService.getSubjects(true).catch(() => [])
+            DBService.getSubjectsShared().catch(() => [])
         ]);
         const overtimeMap = {};
         (overtimeRequests || []).filter(item => item.dateKey === dateKey).forEach(item => {
@@ -10301,11 +10415,15 @@ const DBService = {
 
         const promise = (async () => {
             try {
-                const snapshot = await db.collection('meetings').get();
+                // Chỉ đọc cuộc họp của đúng tháng (trước đây đọc cả lịch sử rồi mới lọc).
+                const query = /^\d{4}-\d{2}$/.test(String(monthStr || ''))
+                    ? db.collection('meetings').where('date', '>=', `${monthStr}-01`).where('date', '<=', `${monthStr}-31`)
+                    : db.collection('meetings');
+                const snapshot = await query.get();
                 const meetings = [];
                 snapshot.forEach(doc => {
                     const data = doc.data();
-                    if (data.date && data.date.startsWith(monthStr)) {
+                    if (typeof data.date === 'string' && data.date.startsWith(monthStr)) {
                         meetings.push({ id: doc.id, ...data });
                     }
                 });

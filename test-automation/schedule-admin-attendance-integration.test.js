@@ -397,10 +397,10 @@ assert.match(report,
 const earlyIndex = html.indexOf('js/early10.js?v=20261023-late-fix-v1');
 const helperIndex = html.indexOf('js/schedule-attendance-admin.js?v=20260906-early10-recovery-v1');
 const dbIndex = html.indexOf('js/db-service.js?v=');
-const scheduleIndex = html.indexOf('js/schedule.js?v=20261023-late-fix-v1');
+const scheduleIndex = html.indexOf('js/schedule.js?v=20261130-cost-v1');
 assert.ok(earlyIndex >= 0 && helperIndex > earlyIndex && dbIndex > helperIndex && scheduleIndex > dbIndex,
     'policy/helper/db/schedule scripts must load in a deterministic order');
-assert.match(serviceWorker, /tdt-chamcong-v281-sheet-order-20261113/);
+assert.match(serviceWorker, /tdt-chamcong-v282-firebase-cost-20261130/);
 assert.match(serviceWorker, /schedule-attendance-admin\.js\?v=20260906-early10-recovery-v1/);
 
 console.log('schedule-admin-attendance-integration.test.js: all assertions passed');

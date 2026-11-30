@@ -1379,7 +1379,7 @@ window.registerClass = async function (compositeKey, caType, index, endTimeStr) 
 async function loadSubjectListForSchedule() {
     try {
         // Nhóm môn (isGroup) chỉ là thư mục trong trang Môn Học — không xếp lịch được.
-        const subjects = (await DBService.getSubjects() || []).filter(s => s.isGroup !== true);
+        const subjects = (await DBService.getSubjectsShared() || []).filter(s => s.isGroup !== true);
         window._subjectList = subjects;
         let dl = document.getElementById('subject-list');
         if (!dl) {

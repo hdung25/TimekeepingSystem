@@ -35,6 +35,26 @@ const ACTION_TITLES = {
 };
 const plain = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Bộ nhớ tạm trong máy chủ (instance Cloud Run còn ấm giữa các lượt chạy 2–5 phút).
+// Chi phí Firebase gần như toàn bộ là lượt đọc Firestore; hai hàm định kỳ trước đây đọc lại
+// lịch 3 cơ sở ở MỌI lượt chạy. Chỉ lưu dữ liệu để QUYẾT ĐỊNH; trước khi ghi (tự ra ca) luôn
+// đọc lại dữ liệu mới. Lỗi không được lưu.
+const warmCache = new Map();
+async function warm(key, ttlMs, load) {
+    const now = Date.now();
+    const hit = warmCache.get(key);
+    if (hit && now - hit.at < ttlMs) return hit.promise;
+    const promise = load();
+    warmCache.set(key, { at: now, promise });
+    promise.catch(() => { if (warmCache.get(key)?.promise === promise) warmCache.delete(key); });
+    if (warmCache.size > 400) {
+        for (const [k, v] of warmCache) if (now - v.at > 30 * 60 * 1000) warmCache.delete(k);
+    }
+    return promise;
+}
+const REMINDER_CONTEXT_TTL_MS = 6 * 60 * 1000;
+const AUTO_CHECKOUT_CONTEXT_TTL_MS = 10 * 60 * 1000;
+
 async function tokensFor(staffId) {
     const snapshot = await db.collection('push_tokens').where('staffId', '==', String(staffId)).get();
     return snapshot.docs.filter(doc => doc.data().enabled !== false && doc.data().token).map(doc => ({ ref: doc.ref, token: doc.data().token }));
@@ -120,25 +140,11 @@ async function resolveDaySchedule(branch, dateKey) {
 // tăng theo số người bật thông báo). Nay chỉ đọc token của những người thật sự sắp vào ca.
 exports.shiftCheckInReminders = onSchedule({ schedule: '*/2 6-21 * * *', timeZone: 'Asia/Ho_Chi_Minh', retryCount: 0 }, async () => {
     const { dateKey, nowMinutes } = R.vietnamClock();
-    const branches = ['cs1', 'cs2', 'cs3'];
-    const { mondayKey } = R.mondayOf(dateKey);
-    const [settingsDoc, daySchedules, weeks] = await Promise.all([
-        db.collection('settings').doc('system').get(),
-        Promise.all(branches.map(branch => resolveDaySchedule(branch, dateKey).then(day => [branch, day]))),
-        Promise.all(branches.flatMap(branch => [
-            db.collection('receptionist_schedules').doc(`${branch}__${mondayKey}`).get().then(doc => ({ branch, type: 'receptionist', week: doc.exists ? doc.data() : null })),
-            db.collection('office_schedules').doc(`${branch}__${mondayKey}`).get().then(doc => ({ branch, type: 'office', week: doc.exists ? doc.data() : null }))
-        ]))
-    ]);
-    const settings = settingsDoc.exists ? settingsDoc.data() : {};
-    const operational = weeks.map(item => ({
-        ...item,
-        config: item.type === 'office'
-            ? (settings[`officeShifts_${item.branch}`] || settings.officeShifts)
-            : (settings[`receptionistShifts_${item.branch}`] || settings.receptionistShifts)
-    }));
-    const byStaff = R.collectShifts({ dateKey, schedules: Object.fromEntries(daySchedules), operational,
-        closures: settings.centerClosures || {}, shiftState: TeacherShiftState });
+    // Lịch trong ngày dùng lại tối đa 6 phút (lớp vừa thêm có thể nhắc trễ một lượt);
+    // việc "đã vào ca chưa" bên dưới vẫn đọc mới từng người trước khi gửi.
+    const context = await warm(`reminder-day:${dateKey}`, REMINDER_CONTEXT_TTL_MS, () => loadDayContext(dateKey, new Map()));
+    const byStaff = R.collectShifts({ dateKey, schedules: context.schedules, operational: context.operational,
+        closures: context.closures, shiftState: TeacherShiftState });
     const candidates = R.dueReminders({ dateKey, nowMinutes, byStaff });
     if (!candidates.length) return;
     const tokensByStaff = await tokensForMany(candidates.map(reminder => reminder.staffId));
@@ -210,19 +216,36 @@ exports.autoCheckoutOpenSessions = onSchedule({ schedule: '*/5 * * * *', timeZon
         const open = AC.newestOpenSession(data);
         if (!open) continue;
         try {
-            const context = await loadDayContext(dateKey, dayCache);
             const keys = ['cs1', 'cs2', 'cs3'].map(branch => `${branch}__${dateKey}`);
-            const [cancelledDoc, registrationSnap] = await Promise.all([
-                db.collection('cancelled_shifts').doc(`${dateKey.slice(0, 7)}_${staffId}`).get(),
-                db.collection('schedule_registrations').where('userId', '==', staffId).get()
-            ]);
-            const registrations = registrationSnap.docs.map(item => item.data()).filter(item => keys.includes(String(item.scheduleKey || '')));
-            const { schedules, uncertain } = AC.applyRegistrations(context.schedules, registrations, staffId);
-            const blocks = AC.buildWorkBlocks({
-                staffId, dateKey, schedules, operational: context.operational, closures: context.closures,
-                cancelled: cancelledDoc.exists ? cancelledDoc.data().shifts || [] : [], shiftState: TeacherShiftState
-            });
-            const decision = AC.decide({ session: open.session, blocks, now, uncertain });
+            const readStaffDay = async () => {
+                const [cancelledDoc, registrationSnap] = await Promise.all([
+                    db.collection('cancelled_shifts').doc(`${dateKey.slice(0, 7)}_${staffId}`).get(),
+                    db.collection('schedule_registrations').where('userId', '==', staffId).get()
+                ]);
+                return {
+                    cancelled: cancelledDoc.exists ? cancelledDoc.data().shifts || [] : [],
+                    registrations: registrationSnap.docs.map(item => item.data()).filter(item => keys.includes(String(item.scheduleKey || '')))
+                };
+            };
+            // Lượt thường dùng dữ liệu đã đọc trong 10 phút (phần lớn là "chưa tới giờ").
+            // Hễ thấy cần ra ca thì đọc lại MỚI toàn bộ lịch/huỷ ca/đăng ký rồi mới quyết định
+            // và ghi; giờ ra ca ghi vào là mốc tan theo lịch nên chờ thêm vài phút không đổi số liệu.
+            const evaluate = async (fresh) => {
+                const [context, staffDay] = await Promise.all([
+                    fresh ? loadDayContext(dateKey, dayCache)
+                        : warm(`checkout-day:${dateKey}`, AUTO_CHECKOUT_CONTEXT_TTL_MS, () => loadDayContext(dateKey, new Map())),
+                    fresh ? readStaffDay()
+                        : warm(`checkout-staff:${dateKey}:${staffId}`, AUTO_CHECKOUT_CONTEXT_TTL_MS, readStaffDay)
+                ]);
+                const { schedules, uncertain } = AC.applyRegistrations(context.schedules, staffDay.registrations, staffId);
+                const blocks = AC.buildWorkBlocks({
+                    staffId, dateKey, schedules, operational: context.operational, closures: context.closures,
+                    cancelled: staffDay.cancelled, shiftState: TeacherShiftState
+                });
+                return AC.decide({ session: open.session, blocks, now, uncertain });
+            };
+            let decision = await evaluate(false);
+            if (decision.close) decision = await evaluate(true);
             if (!decision.close) {
                 if (decision.reason !== 'not-yet') results.push({ staffId, dateKey, skipped: decision.reason });
                 continue;

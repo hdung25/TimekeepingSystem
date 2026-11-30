@@ -73,7 +73,7 @@ const digest = value => crypto.createHash('sha256')
                 !!(await cache.match('/js/payroll-review.js?v=20260912-payroll-recall-v1')) &&
                 !!(await cache.match('/js/db-service.js?v=20261104-in-shift-teaching-v1')) &&
                 !!(await cache.match('/js/meeting-attendance-policy.js?v=20261004-payroll-rate-v1')) &&
-                !!(await cache.match('/js/schedule.js?v=20261023-late-fix-v1'));
+                !!(await cache.match('/js/schedule.js?v=20261130-cost-v1'));
         }, { timeout: 60000 }, serviceWorkerCacheName);
         // Let the worker finish its install fetches before enabling request
         // interception. Chromium can hold Cache.addAll() requests when an

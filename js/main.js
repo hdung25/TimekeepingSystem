@@ -1205,12 +1205,18 @@ async function loadStaffNotifications() {
         const seenKey = `notif_seen_${staffId}`;
         let seen = [];
         try { seen = JSON.parse(localStorage.getItem(seenKey) || '[]'); } catch (_) { seen = []; }
-        window.__staffNotificationWatch = db.collection('admin_notifications')
-            .where('staffId', '==', staffId).where('read', '==', false)
+        // Chỉ nghe 20 thông báo chưa đọc MỚI NHẤT (index staffId+read+createdAt). Trước đây
+        // mỗi lần chuyển trang đọc lại TẤT CẢ thông báo chưa đọc (có người 40–50 cái).
+        // "Đã đọc tất cả" vẫn đánh dấu toàn bộ trên máy chủ. Thiếu index → nghe như cũ.
+        const unreadQuery = db.collection('admin_notifications')
+            .where('staffId', '==', staffId).where('read', '==', false);
+        const watch = (limited) => (limited
+            ? unreadQuery.orderBy('createdAt', 'desc').limit(STAFF_NOTIFICATION_WATCH_LIMIT)
+            : unreadQuery)
             .onSnapshot(snapshot => {
                 const notifications = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
                     .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-                renderStaffNotificationBell(notifications);
+                renderStaffNotificationBell(notifications, limited && snapshot.size >= STAFF_NOTIFICATION_WATCH_LIMIT);
                 const recentSeconds = Date.now() / 1000 - 3 * 24 * 3600;
                 notifications.filter(n => !seen.includes(n.id) && (n.createdAt?.seconds || Date.now() / 1000) >= recentSeconds)
                     .slice(0, 5).reverse().forEach(n => {
@@ -1226,9 +1232,14 @@ async function loadStaffNotifications() {
                 seen = seen.slice(-200);
                 try { localStorage.setItem(seenKey, JSON.stringify(seen)); } catch (_) { /* best effort */ }
             }, error => {
+                if (limited && error?.code === 'failed-precondition') {
+                    window.__staffNotificationWatch = watch(false);
+                    return;
+                }
                 console.warn('[Notif Bell] Không nghe được thông báo mới:', error?.message || error);
                 window.__staffNotificationWatch = null;
             });
+        window.__staffNotificationWatch = watch(true);
         return;
     }
 
@@ -1255,19 +1266,22 @@ function staffNotificationTitle(n) {
     })[n.action] || 'Thông báo mới';
 }
 
-function renderStaffNotificationBell(notifications) {
+var STAFF_NOTIFICATION_WATCH_LIMIT = 20;
+
+function renderStaffNotificationBell(notifications, hasMore = false) {
     document.getElementById('notif-bell')?.remove();
     try {
         if (!notifications.length) return;
+        const countLabel = hasMore ? `${notifications.length}+` : (notifications.length > 99 ? '99+' : String(notifications.length));
 
         // Chuông: trên điện thoại nằm gọn trong thanh trên (không che nội dung), máy tính nổi góc phải.
         const bell = document.createElement('button');
         bell.type = 'button';
         bell.id = 'notif-bell';
         bell.className = 'notif-bell';
-        bell.setAttribute('aria-label', `${notifications.length} thông báo mới`);
-        bell.innerHTML = `${tdtIcon('bell', 22)}<span id="notif-badge" class="notif-badge">${notifications.length > 99 ? '99+' : notifications.length}</span>`;
-        bell.onclick = () => showNotificationPopup(notifications);
+        bell.setAttribute('aria-label', `${countLabel} thông báo mới`);
+        bell.innerHTML = `${tdtIcon('bell', 22)}<span id="notif-badge" class="notif-badge">${countLabel}</span>`;
+        bell.onclick = () => showNotificationPopup(notifications, countLabel);
         const headerSlot = document.getElementById('mobile-header-actions');
         const profileWidget = document.querySelector('.sidebar .user-profile-widget');
         if (headerSlot && _isDrawerNav()) {
@@ -1293,7 +1307,7 @@ function renderStaffNotificationBell(notifications) {
     }
 }
 
-function showNotificationPopup(notifications) {
+function showNotificationPopup(notifications, countLabel = String(notifications.length)) {
     // Remove existing popup
     const existing = document.getElementById('notif-popup-overlay');
     if (existing) existing.remove();
@@ -1320,7 +1334,7 @@ function showNotificationPopup(notifications) {
         <div class="notif-sheet-head">
             <span class="notif-sheet-grip" aria-hidden="true"></span>
             <h3>${tdtIcon('bell', 20)} Thông báo</h3>
-            <span class="notif-sheet-count">${notifications.length} mới</span>
+            <span class="notif-sheet-count">${countLabel} mới</span>
             <button type="button" class="notif-sheet-close" aria-label="Đóng">${tdtIcon('x', 20)}</button>
         </div>
     `;

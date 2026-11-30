@@ -27,8 +27,12 @@ assert.deepEqual(names(leaders([shift('cs1', '15:30', '17:00'), shift('cs1', '18
 assert.deepEqual(names(leaders([shift('cs1', '18:00', '19:30'), shift('cs2', '19:30', '21:00')])), ['cs1 18:00', 'cs2 19:30'],
     'moving to another branch needs a new check-in');
 
-assert.match(main, /collection\('admin_notifications'\)\s*\.where\('staffId', '==', staffId\)\.where\('read', '==', false\)\s*\.onSnapshot/,
-    'the bell listens for new notifications in real time');
+assert.match(main, /collection\('admin_notifications'\)\s*\.where\('staffId', '==', staffId\)\.where\('read', '==', false\);/,
+    'the bell listens for unread notifications of this staff member');
+assert.match(main, /unreadQuery\.orderBy\('createdAt', 'desc'\)\.limit\(STAFF_NOTIFICATION_WATCH_LIMIT\)[\s\S]{0,40}: unreadQuery\)\s*\.onSnapshot/,
+    'the bell listens in real time to the newest unread notifications only (cost), with the unlimited query as fallback');
+assert.match(main, /error\?\.code === 'failed-precondition'\) \{\s*window\.__staffNotificationWatch = watch\(false\)/,
+    'a missing index falls back to the old listener instead of hiding notifications');
 assert.match(main, /showLocalNotification\(n\.title \|\| staffNotificationTitle\(n\)/, 'new notifications reach the phone');
 for (const action of ['makeup_approved', 'makeup_rejected', 'makeup_covered', 'payslip_published', 'overtime_\\$\\{status\\}', 'bonus10_approved']) {
     assert.match(db, new RegExp(`createAdminNotification\\([^)]*'${action.includes('$') ? '' : action}`), `db-service notifies ${action}`);
