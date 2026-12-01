@@ -351,11 +351,12 @@
             .filter(x => [...ratesBySubject(x.row, x.item).values()].some(rate => rate === null));
     }
     // fromTeacher: the "Tăng lương" button of one teacher lists every group of that teacher. Groups
-    // not due yet (e.g. raised yesterday) start as Giữ nguyên when some group is due, so they are not
-    // raised twice by accident; the Admin can still press Tăng lại.
+    // not due yet (e.g. raised yesterday) always start as Giữ nguyên so they are not raised twice by
+    // accident — also when NO group is due (owner 01/12: Gia Bảo, raised T11, panel prefilled
+    // 24k→26k on every row). The Admin presses Tăng lại on the class she does want to raise.
     function newBulk(rows, fromTeacher) {
         const bulk = { items: rows.map(row => ({ key: row.key, rate: row.nextRate ?? '' })), month: defaultMonth(), note: '', split: new Set(), subjectRates: {}, skip: new Set(), keep: new Set() };
-        if (fromTeacher && rows.some(isDueRow)) {
+        if (fromTeacher) {
             B.rateBuckets(rows).forEach(bucket => {
                 if (bucket.every(row => !isDueRow(row))) bulk.skip.add(bucketId(bucket[0]));
                 else bucket.filter(row => !isDueRow(row)).forEach(row => row.subjects.forEach(s => bulk.keep.add(row.key + '|' + s.id)));

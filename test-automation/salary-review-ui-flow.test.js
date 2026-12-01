@@ -421,6 +421,14 @@ async function main() {
     // Owner 07/10: "E4 gom chung với E7" — "Tách từng môn" gives each subject of
     // one price its own new rate; the review group is split to match.
     await click(`[data-action="teacher-increase"][data-staff="${third}"]`);
+    // Owner 01/12 (Gia Bảo): a teacher with no class due opens with every row on Giữ nguyên,
+    // so the prefilled next step (24k→26k) is never approved by accident; Tăng lại opts in.
+    await page.waitForSelector('#srb-bulk [data-action="bulk-skip"]', { visible: true });
+    const notDueStart = await page.$$eval('#srb-bulk [data-action="bulk-skip"]', list => list.map(b => [b.dataset.bucket, b.getAttribute('aria-pressed')]));
+    assert.ok(notDueStart.length && notDueStart.every(([, pressed]) => pressed === 'true'), 'not-due rows start kept: ' + JSON.stringify(notDueStart));
+    const bucket34 = notDueStart.map(([id]) => id).find(id => id.endsWith('|34000'));
+    assert.ok(bucket34, 'teacher 3 has a 34k row');
+    await click(`#srb-bulk [data-action="bulk-skip"][data-bucket="${bucket34}"]`);
     await page.waitForSelector('#srb-bulk [data-action="bulk-split"]', { visible: true });
     const splitBucket = await page.$$eval('#srb-bulk [data-action="bulk-split"]', list => list.map(b => b.dataset.bucket).find(id => id.endsWith('|34000')));
     assert.ok(splitBucket, 'the 34k bucket of teacher 3 offers "Tách từng môn"');
