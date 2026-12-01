@@ -978,9 +978,8 @@ function renderGVMultiCell(row, isAdmin, compositeKey, caType, index, fieldType,
             } else if (isUnverified) {
                 suffix = ' · Chưa xác minh chấm công';
             }
-            const fixedBadge = g.pendingFixed
-                ? ` <span title="Chuẩn bị cố định từ tuần sau" style="color:#9A3412;font-weight:700;display:inline-flex;vertical-align:-2px;"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg></span>`
-                : '';
+            // Nhãn "CĐ tuần sau" đã bỏ ở v283 (chủ TT: nút không có tác dụng, xếp thẳng lịch tuần sau).
+            const fixedBadge = '';
             const safeName = scheduleEscapeHTML(g.name || '');
             const openHint = openState?.hint && suffix === attendanceSuffix ? ` — ${openState.hint}` : '';
             const safeTitle = scheduleEscapeAttr(`${g.name || ''}${suffix}${openHint}${declaredAbsence?.reason ? ` · ${declaredAbsence.reason}` : ''}`);
@@ -2117,7 +2116,6 @@ function teacherStatusCard(teacher) {
     const status = state.statuses[teacher.id] || { type: 'ACTIVE', reason: '', reportedAt: new Date().toISOString() };
     const type = status.type || 'ACTIVE';
     const id = scheduleEscapeAttr(teacher.id);
-    const pendingFixed = !!state.mainMeta[teacher.id]?.pendingFixed;
     const absence = type !== 'ACTIVE';
     const replacements = teacherManagerSubEntries().filter(sub => (sub.replacesTeacherIds || []).includes(teacher.id));
     const coverage = absence
@@ -2143,7 +2141,6 @@ function teacherStatusCard(teacher) {
             <label><span>Thời điểm báo</span><input type="datetime-local" data-action="reported-at" data-teacher-id="${id}" value="${scheduleEscapeAttr(toLocalDateTimeInput(status.reportedAt))}"></label>
             <label class="reason-field"><span>Lý do / ghi chú điều phối</span><input type="text" maxlength="300" data-action="absence-reason" data-teacher-id="${id}" value="${scheduleEscapeAttr(status.reason || '')}" placeholder="Ví dụ: báo bệnh, việc gia đình..."></label>
         </div>${coverageActions}${substituteAbsentShortcut(teacher, replacements)}` : ''}
-        <button type="button" class="fixed-next-week-btn${pendingFixed ? ' is-active' : ''}" data-action="toggle-fixed" data-teacher-id="${id}"><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg> ${pendingFixed ? 'Đã đánh dấu cố định tuần sau' : 'Đánh dấu cố định từ tuần sau'}</button>
     </article>`;
 }
 
@@ -3874,8 +3871,7 @@ window.saveTeacherShiftCommand = async function () {
     try {
         const mains = state.mainIds.map(id => ({
             id,
-            name: state.teacherById.get(id)?.name || '',
-            ...(state.mainMeta[id]?.pendingFixed ? { pendingFixed: true } : {})
+            name: state.teacherById.get(id)?.name || ''
         }));
         const substitutes = state.substituteIds.map(id => {
             const item = state.substituteById.get(id);
@@ -4016,12 +4012,6 @@ window.showGVPopup = function (triggerEl, encodedList) {
         const item = document.createElement('div');
         item.style.cssText = 'padding:0.3rem 0;font-size:0.85rem;border-bottom:1px solid #F3F4F6;';
         item.appendChild(document.createTextNode(String(g?.name || '')));
-        if (g?.pendingFixed) {
-            const badge = document.createElement('span');
-            badge.style.cssText = 'margin-left:4px;background:#FFEDD5;color:#9A3412;border-radius:99px;padding:1px 6px;font-size:0.62rem;font-weight:700;white-space:nowrap;';
-            badge.textContent = 'CĐ tuần sau';
-            item.appendChild(badge);
-        }
         popup.appendChild(item);
     });
     const rect = triggerEl.getBoundingClientRect();

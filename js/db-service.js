@@ -340,10 +340,10 @@ function _isBonus10RowSubjectBound(row, subject) {
 // getSchedule() deliberately turns a weekly template into a target-date
 // projection. Rebuild the same read-only shape inside the claim transaction,
 // so an inherited row is verified against the same roster the report showed.
-function _projectInheritedBonus10Row(row, targetDateKey) {
+function _projectInheritedBonus10Row(row, targetDateKey, sourceDocId) {
     const roster = typeof TeacherShiftState !== 'undefined' &&
         typeof TeacherShiftState.projectInheritedRoster === 'function'
-        ? TeacherShiftState.projectInheritedRoster(row, targetDateKey)
+        ? TeacherShiftState.projectInheritedRoster(row, targetDateKey, String(sourceDocId || '').split('__')[1] || '')
         : { ...(row || {}) };
     const projected = { ...roster, registeredTeachers: [] };
     delete projected.isClosed;
@@ -2315,7 +2315,7 @@ const DBService = {
                     if (Array.isArray(templateData[key])) {
                         templateData[key] = templateData[key].map((row, rowIndex) => {
                             const roster = typeof TeacherShiftState !== 'undefined' && TeacherShiftState.projectInheritedRoster
-                                ? TeacherShiftState.projectInheritedRoster(row, dateKey) : row;
+                                ? TeacherShiftState.projectInheritedRoster(row, dateKey, String(neighborDocId).split('__')[1]) : row;
                             const newRow = { ...roster, registeredTeachers: [] };
                             delete newRow.isClosed;
                             delete newRow.classClosureHistory;
@@ -5130,7 +5130,7 @@ const DBService = {
                     );
                 }
                 scheduleRows = sourceRows.map((sourceRow, rowIndex) => {
-                    const projected = _projectInheritedBonus10Row(sourceRow, dateKey);
+                    const projected = _projectInheritedBonus10Row(sourceRow, dateKey, scheduleSourceDocId);
                     const inheritedLocator = [
                         parsedScheduleKey.docId,
                         scheduleSection,
@@ -9466,7 +9466,7 @@ const DBService = {
                     : [];
                 const sourceRow = sourceRows[claim.scheduleIndex];
                 const row = claim.scheduleIsInherited
-                    ? _projectInheritedBonus10Row(sourceRow, identity.dateKey)
+                    ? _projectInheritedBonus10Row(sourceRow, identity.dateKey, claim.scheduleSourceDocId)
                     : sourceRow;
                 if (!sourceRow || !row || String(row.start || '') !== claim.classStart ||
                     String(row.end || '') !== claim.classEnd ||

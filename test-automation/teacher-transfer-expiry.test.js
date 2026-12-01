@@ -27,6 +27,28 @@ assert.deepEqual(ids(project(laterEdit)), ['a','c'], 'unrelated later main is re
 const nested = state.applyTeacherTransferCommand(source, {...command,teacherId:'b',teacherName:'B',transferId:'t2',direction:'out',replacementTeacher:C}, actor);
 assert.deepEqual(ids(project(nested)), ['a'], 'nested temporary transfers unwind newest first');
 
+// 01/12 (E2 thứ 5): lịch sử còn điều chuyển tạm thời 17/09 "Mai Linh ra, Giàu vào" (1 ngày).
+// Sau đó Mai Linh được bỏ khỏi lớp; mỗi tuần kế thừa lại tự thêm Mai Linh vào → 2 tên.
+{
+    const ML = {id:'ml',name:'Mai Linh'}, Q = {id:'q',name:'Quân'}, BN = {id:'bn',name:'Bảo Ngọc'};
+    const oldOut = {event:'teacher_transfer_out',mode:'temporary',effectiveFrom:'2026-09-17',effectiveTo:'2026-09-17',
+        teacherId:'ml',teacherName:'Mai Linh',replacementTeacherId:'giau',replacementTeacherName:'Giàu',
+        rosterBefore:[ML],rosterAfter:[{id:'giau',name:'Giàu'}],transferId:'t-old'};
+    const coverIn = {event:'teacher_transfer_in',mode:'temporary',effectiveFrom:'2026-11-26',effectiveTo:'2026-11-26',
+        teacherId:'bn',teacherName:'Bảo Ngọc',rosterBefore:[Q],rosterAfter:[Q,BN],transferId:'t-cover'};
+    const thu2611 = {gvList:[Q,BN],assignmentTransferHistory:[oldOut,coverIn]};
+    assert.deepEqual(ids(state.projectInheritedRoster(thu2611,'2026-12-03','2026-11-26')), ['q'],
+        'expired-before-source transfer is not re-applied; same-day cover still expires');
+    assert.deepEqual(ids(state.projectInheritedRoster({gvList:[Q],assignmentTransferHistory:[oldOut]},'2026-11-12','2026-11-05')), ['q'],
+        'removed teacher is not added back by an old temporary transfer');
+    // Lịch nguồn còn nằm trong khoảng tạm thời → vẫn hoàn tác như cũ.
+    assert.deepEqual(ids(state.projectInheritedRoster(source,'2026-09-12','2026-09-05')), ['a']);
+    assert.deepEqual(ids(state.projectInheritedRoster(target,'2026-09-12','2026-09-05')), ['c']);
+    // Nhãn cũ "cố định tuần sau" không mang sang ngày kế thừa.
+    const flagged = state.projectInheritedRoster({gvList:[{...Q,pendingFixed:true}]},'2026-12-03','2026-11-26');
+    assert.equal(flagged.gvList[0].pendingFixed, undefined);
+}
+
 (async () => {
     const docs = new Map([
         ['schedules/cs1__2026-09-05',{morning1:[target]}],

@@ -157,7 +157,7 @@
 
     // Ngày đích sau khi lấy lịch tuần trước: bố cục (lớp, giờ, phòng, GV chính, thứ tự) theo
     // tuần trước; lớp trùng giữ mã ca + việc riêng của ngày đích (tắt lớp, GV thay, vắng…).
-    function mergeDay(source, target, targetDateKey, newShiftId) {
+    function mergeDay(source, target, targetDateKey, newShiftId, sourceDateKey) {
         const state = shiftState();
         const merged = {};
         SECTION_KEYS.forEach(section => {
@@ -167,7 +167,7 @@
             const matches = matchRows(sourceRows, targetRows);
             merged[section] = sourceRows.map((sourceRow, index) => {
                 const projected = state && typeof state.projectInheritedRoster === 'function'
-                    ? state.projectInheritedRoster(clone(sourceRow), targetDateKey) : clone(sourceRow);
+                    ? state.projectInheritedRoster(clone(sourceRow), targetDateKey, sourceDateKey) : clone(sourceRow);
                 const row = { ...projected };
                 PER_DAY_FIELDS.forEach(field => { delete row[field]; });
                 row.registeredTeachers = [];
@@ -310,7 +310,7 @@
                 error.code = 'schedule/carryover-conflict';
                 throw error;
             }
-            const merged = mergeDay(source, target, targetDate, newShiftId);
+            const merged = mergeDay(source, target, targetDate, newShiftId, dateOfDoc(pair.sourceId));
             const { _inheritanceStop, ...rest } = target;
             const revision = Number.isInteger(target._revision) ? target._revision : 0;
             transaction.set(targetRef, {

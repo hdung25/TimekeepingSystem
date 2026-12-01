@@ -124,7 +124,7 @@ async function resolveDaySchedule(branch, dateKey) {
     Object.entries(neighbor.data() || {}).forEach(([key, rows]) => {
         if (!Array.isArray(rows)) return;
         projected[key] = rows.map(row => {
-            const next = { ...TeacherShiftState.projectInheritedRoster(row, dateKey), registeredTeachers: [] };
+            const next = { ...TeacherShiftState.projectInheritedRoster(row, dateKey, String(available[available.length - 1]).split("__")[1]), registeredTeachers: [] };
             delete next.isClosed;
             next.gvThayTeList = []; next.gvThayTheList = []; next.gvThayTeId = ''; next.gvThayTheId = '';
             next.teacherAbsences = [];

@@ -25,7 +25,7 @@ assert.match(oversight, /ensureObservationAccess[\s\S]*?DBService\.activateRecep
     'Automatic presence must target the branch currently being observed');
 assert.match(page, /shift-oversight\.js\?v=20261102-closed-class-grace-v1/,
     'The operation page must bypass stale browser caches');
-assert.match(worker, /tdt-chamcong-v282-firebase-cost-20261130/,
+assert.match(worker, /tdt-chamcong-v283-fixed-week-20261201/,
     'The service worker cache must be bumped for the new access policy');
 
 console.log('✓ Cross-branch receptionist oversight access tests passed');

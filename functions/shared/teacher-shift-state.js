@@ -640,15 +640,23 @@
     // Read projection only: never rewrite a historical day to expire a transfer.
     // Undo expired deltas newest-first so nested temporary moves unwind correctly;
     // later permanent transfers of the same teacher take precedence.
-    function projectInheritedRoster(row, targetDateKey) {
+    // sourceDateKey = ngày của lịch nguồn đang được kế thừa. Điều chuyển tạm thời đã hết hạn
+    // TRƯỚC ngày đó thì danh sách GV của lịch nguồn đã là danh sách sau hạn (đã kế thừa/sửa
+    // lại) — không "hoàn tác" lần nữa. 01/12: E2 thứ 5 còn lịch sử điều chuyển 17/09 của
+    // Mai Linh nên mỗi tuần kế thừa lại tự thêm Mai Linh vào (lịch hiện 2 tên).
+    function projectInheritedRoster(row, targetDateKey, sourceDateKey) {
         const current = row && typeof row === 'object' ? row : {};
         if (!/^\d{4}-\d{2}-\d{2}$/.test(text(targetDateKey))) return { ...current };
+        const sourceDate = /^\d{4}-\d{2}-\d{2}$/.test(text(sourceDateKey)) ? text(sourceDateKey) : '';
         const history = Array.isArray(current.assignmentTransferHistory) ? current.assignmentTransferHistory : [];
-        let mains = getMainTeachers(current).map(item => ({ ...item }));
+        // Nhãn "Cố định tuần sau" (pendingFixed) đã bỏ ở v283 — không mang sang ngày kế thừa.
+        let mains = getMainTeachers(current).map(({ pendingFixed, ...item }) => ({ ...item }));
         const protectedIds = new Set();
         for (let index = history.length - 1; index >= 0; index--) {
             const event = history[index];
             if (!event || !event.teacherId) continue;
+            if (sourceDate && event.mode === 'temporary' && event.effectiveTo &&
+                text(event.effectiveTo) < sourceDate) continue;
             const affected = [event.teacherId, event.replacementTeacherId].filter(Boolean);
             if (event.mode !== 'temporary' || !event.effectiveTo || targetDateKey <= event.effectiveTo) {
                 affected.forEach(id => protectedIds.add(id));

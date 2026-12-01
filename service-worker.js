@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v282-firebase-cost-20261130';
+const APP_RELEASE = 'tdt-chamcong-v283-fixed-week-20261201';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -57,7 +57,7 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/main.js?v=20261130-cost-v1',
     '/js/startup-recovery.js?v=20260929-owner-round-v1',
     '/js/firebase-config.js?v=20260926-mobile-ui-v1',
-    '/js/db-service.js?v=20261130-cost-v1',
+    '/js/db-service.js?v=20261201-fixed-week-v283',
     '/js/meeting-attendance-policy.js?v=20261030-makeup-delete-v1',
     '/js/class-rate-groups.js?v=20261030-makeup-delete-v1',
     '/js/report.js?v=20261111-tax-blank-v1',
@@ -81,16 +81,16 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/chart-service.js?v=20261130-cost-v1',
     '/js/analytics.js?v=20260923-fast-login-v2',
     '/js/note-repair.js?v=20260805-note-owner-fix-v1',
-    '/js/schedule.js?v=20261130-cost-v1',
+    '/js/schedule.js?v=20261201-fixed-week-v283',
     '/js/center-holidays.js?v=20260927-holidays-v1',
     '/js/schedule-inheritance.js?v=20260929-inherit-v1',
-    '/js/schedule-carryover.js?v=20261021-carryover-v2',
+    '/js/schedule-carryover.js?v=20261201-fixed-week-v283',
     '/js/schedule-teacher-finder.js?v=20261001-finder-v1',
     '/js/schedule-sheet.js?v=20261113-sheet-order-v1',
     '/js/staff-notes.js?v=20261003-owner-v3',
     '/css/staff-notes.css?v=20261003-owner-v3',
     '/js/search-keynav.js?v=20261111-in-shift-request-v1',
-    '/js/teacher-shift-state.js?v=20261023-late-fix-v1',
+    '/js/teacher-shift-state.js?v=20261201-fixed-week-v283',
     '/js/pdf-export.js?v=20261111-tax-blank-v1',
     '/js/receptionist-schedule.js?v=20260926-mobile-ui-v1',
     '/js/timekeeping.js?v=20261003-chain-v1',
