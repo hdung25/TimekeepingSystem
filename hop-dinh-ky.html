@@ -858,35 +858,10 @@
             const list = Array.isArray(user?.specialties) ? user.specialties.filter(g => MEETING_GROUPS.includes(g)) : [];
             return MEETING_GROUPS.filter(g => list.includes(g));
         }
-        function formatUserSpecialty(user) {
-            const saved = savedMeetingGroups(user);
-            if (saved.length) return saved.join(' / ');
-            const nameUpper = (user.name || '').trim().toUpperCase().replace(/\s+/g, ' ');
-            const usernameLower = (user.username || '').trim().toLowerCase();
-            
-            const isTA = TA_NAMES.includes(nameUpper) || usernameLower === 'huy4';
-            const isTTV = TTV_NAMES.includes(nameUpper);
-            
-            const userRolesArr = Array.isArray(user.roles) && user.roles.length > 0
-                ? user.roles
-                : (user.role ? [user.role] : ['staff']);
-            
-            const isReceptionist = userRolesArr.some(r => ['receptionist', 'receptionist_assistant'].includes(r));
-            
-            let parts = [];
-            if (isTA) parts.push('TG TA');
-            if (isTTV) parts.push('TG T-TV');
-            
-            if (parts.length === 0 && !isReceptionist) {
-                parts.push('TG TA'); // Default teaching assistant to TG TA
-            }
-            
-            if (isReceptionist) {
-                parts.push('TIẾP TÂN');
-            }
-            
-            return parts.length > 0 ? parts.join(' / ') : 'TG TA';
-        }
+        // Không khai báo lại formatUserSpecialty ở đây: một hàm top-level cùng tên
+        // sẽ ĐÈ lên window.formatUserSpecialty của main.js (bản chung cho Họp Của
+        // Tôi + bảng lương). Bản cũ chỉ coi receptionist là tiếp tân nên Trợ lý
+        // cấp cao (tiếp tân kiêm quản lý) bị gắn nhầm "TG TA" và bị mời họp TG TA.
 
         // Cuộc họp mà người này phải dự cho cột `department`. Buổi "Tự chọn
         // thành viên" không thuộc tổ nào, nhưng nếu người này được mời đích danh

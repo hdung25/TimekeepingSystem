@@ -241,6 +241,20 @@ async function main() {
         };
         await createMeeting(admin.page, origin, deptMeeting, admin.dialogs);
 
+        // 03/12: Trợ lý cấp cao (core là tiếp tân) bị trang Họp gắn nhầm "TG TA"
+        // vì trang tự khai báo lại formatUserSpecialty, đè bản chung của main.js.
+        const seniorLabels = await admin.page.evaluate(() => ({
+            shared: formatUserSpecialty === window.formatUserSpecialty,
+            senior: formatUserSpecialty({ name: 'Văn Thị Ngọc Thuý', username: 'thuy28', roles: ['senior_assistant'] }),
+            seniorPicked: formatUserSpecialty({ name: 'X', username: 'x1', roles: ['senior_assistant'], specialties: ['TIẾP TÂN', 'TG TA'] }),
+            receptionist: formatUserSpecialty({ name: 'Y', username: 'y1', roles: ['receptionist'] }),
+            ta: formatUserSpecialty({ name: 'Z', username: 'z1', roles: ['teaching_assistant'] })
+        }));
+        assert.deepEqual(seniorLabels, {
+            shared: true, senior: 'TIẾP TÂN', seniorPicked: 'TG TA / TIẾP TÂN',
+            receptionist: 'TIẾP TÂN', ta: 'TG TA'
+        }, 'Trợ lý cấp cao phải là TIẾP TÂN trên trang Họp: ' + JSON.stringify(seniorLabels));
+
         const created = await admin.page.evaluate(async month => {
             const list = await DBService.getMeetingsForMonth(month);
             return list.map(m => ({ id: m.id, title: m.title, department: m.department, attendees: m.attendees, requireNetwork: m.requireNetwork }));
