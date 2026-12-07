@@ -109,6 +109,19 @@ assert.deepEqual(groups.find(g => g.id === 'math:level3').subjectIds, ['m10']);
 assert.deepEqual(groups.find(g => g.id === 'math').subjectIds, ['tv', 'nv']);
 assert.deepEqual(groups.find(g => g.id === 'school').subjectIds, ['e1', 'e2', 'e3']);
 assert.ok(groups.every(g => !g.subjectIds.includes('link1') && !g.subjectIds.includes('home')));
+// Owner 07/12 (Thanh Nhàn): Kèm 1:1 tại trung tâm có dòng xét tăng riêng; kèm tại nhà / liên kết thì không.
+const tutoring = Policy.catalogGroups([
+    { id: 'talk', name: 'Tiếng anh giao tiếp', isGroup: true },
+    { id: 'i2', name: 'I2', parentId: 'talk' },
+    { id: 'k1', name: 'Kèm 1:1 ( báo bài)' },
+    { id: 'k2', name: 'Ielts kèm 1:1', parentId: 'talk' },
+    { id: 'k3', name: 'Kèm 1:1 tại nhà' },
+    { id: 'k4', name: 'KÈM 1:1 TẠI NHÀ' }
+]);
+assert.deepEqual(tutoring.find(g => g.id === 'talk').subjectIds, ['i2'], 'kèm never joins a class folder bucket');
+assert.deepEqual(tutoring.find(g => g.id === 'subject:k1').subjectIds, ['k1']);
+assert.deepEqual(tutoring.find(g => g.id === 'subject:k2').subjectIds, ['k2']);
+assert.ok(tutoring.every(g => !g.subjectIds.includes('k3') && !g.subjectIds.includes('k4')));
 const cyclicCatalog = [{ id: 'a', name: 'A', isGroup: true, parentId: 'b' }, { id: 'b', name: 'B', isGroup: true, parentId: 'a' }, { id: 'c', name: 'C', parentId: 'a' }];
 assert.equal(Policy.catalogGroups(cyclicCatalog).length, 1, 'Malformed ancestry cannot loop');
 

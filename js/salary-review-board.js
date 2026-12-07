@@ -443,7 +443,10 @@
         const others = h.others.map(d => `<li><b>${esc(d.label)}</b> · ${vnDate(d.date)}${d.groupName ? ' · ' + esc(d.groupName) : ''}${
             d.kind === 'approved' && d.newRate ? ' · lên ' + money(d.newRate) + (d.targetMonth ? ' từ ' + esc(vnMonth(d.targetMonth).toLowerCase()) : '') : ''}${
             d.nextReviewDate ? ' · xét lại ' + vnDate(d.nextReviewDate) : ''}${d.reason ? '<br><small>' + esc(d.reason) + '</small>' : ''}</li>`).join('');
-        return `<div class="srb-hist-current"><b>Đang áp dụng</b>${ratesByAmount(h.current, '')}</div>
+        // Owner 07/12: "Đang áp dụng" là giá đang lưu trong bảng lương, kể cả lớp lâu chưa dạy —
+        // lớp đó dạy lại sẽ trả đúng giá này, nên phải nói rõ nguồn.
+        const from = h.currentFrom ? vnMonth(h.currentFrom).toLowerCase() : '';
+        return `<div class="srb-hist-current"><b>Đang áp dụng</b>${from ? `<small class="srb-muted">Đơn giá đang lưu trong bảng lương (mới nhất: ${esc(from)}). Lớp lâu chưa dạy vẫn giữ giá này — dạy lại sẽ tính theo giá này nếu chưa xét tăng.</small>` : ''}${ratesByAmount(h.current, '')}</div>
             ${h.changes.length ? `<ol class="srb-hist">${changes}</ol>` : '<p class="srb-muted">Chưa đổi đơn giá lần nào trong khoảng có dữ liệu.</p>'}
             <div class="srb-hist-start">Đơn giá cũ nhất có dữ liệu (${esc(vnMonth(h.firstMonth).toLowerCase())}):${ratesByAmount(h.start, 'srb-hist-byrate-muted')}</div>
             ${others ? `<h3 class="srb-hist-h">Quyết định khác trên trang này</h3><ul class="srb-hist-others">${others}</ul>` : ''}`;

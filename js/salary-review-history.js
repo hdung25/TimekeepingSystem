@@ -31,9 +31,10 @@
         if (!months.length) return { firstMonth: '', start: [], changes: [] };
         const last = new Map(months[0].rates);
         const changes = [];
-        let current = null;
+        let current = null, currentFrom = months[0].month;
         months.slice(1).forEach(({ month, rates }) => {
             if (currentMonth && month > currentMonth && !current) current = new Map(last);
+            if (!current) currentFrom = month;
             const items = [];
             rates.forEach((rate, name) => {
                 const before = last.has(name) ? last.get(name) : null;
@@ -45,6 +46,8 @@
         return {
             firstMonth: months[0].month,
             start: [...months[0].rates].map(([name, rate]) => ({ name, rate })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+            // Tháng bảng lương gần nhất có lưu đơn giá (không tính tháng sắp áp dụng).
+            currentFrom,
             current: [...(current || last)].map(([name, rate]) => ({ name, rate })).sort((a, b) => a.name.localeCompare(b.name, 'vi')),
             changes: changes.reverse()
         };

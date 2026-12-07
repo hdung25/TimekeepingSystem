@@ -42,5 +42,7 @@ assert.equal(H.rateTimeline([]).firstMonth, '');
 const up = H.rateTimeline([doc('2026-10', { E4: 48000 }), doc('2026-11', { E4: 48000 }), doc('2026-12', { E4: 50000 })], 'giao_vien', '2026-11');
 assert.deepEqual(up.current, [{ name: 'E4', rate: 48000 }]);
 assert.equal(up.changes[0].month, '2026-12'); assert.equal(up.changes[0].upcoming, true);
+assert.equal(up.currentFrom, '2026-11', 'Đang áp dụng names the latest saved month, not the upcoming one');
+assert.equal(H.rateTimeline([doc('2026-08', { E4: 48000 }), doc('2026-10', { E4: 50000 })], 'giao_vien').currentFrom, '2026-10');
 
 console.log('salary-review-history tests passed');

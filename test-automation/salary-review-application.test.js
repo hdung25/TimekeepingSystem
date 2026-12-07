@@ -291,4 +291,15 @@ rejects({catalog: [...catalog.filter(s => s.id !== 'm1'), {id: 'm1', name: 'Toá
     assert.equal(lower.mergedRates['E2+e7'], 64000, 'a lower part price never lowers the combined rate');
 }
 
+// Owner 07/12 (Thanh Nhàn): approving the catalog subject "Kèm 1:1 ( báo bài)" raises the
+// payroll key "Kèm 1:1 (báo Bài)" in place — no second key, other rates untouched.
+{
+    const kem = [...catalog, {id: 'kem', name: 'Kèm 1:1 ( báo bài)'}];
+    const preview = Application.buildPreview(fixture({catalog: kem,
+        history: {'2026-09': {giao_vien: {class_rates: {'Kèm 1:1 (báo Bài)': 56000, 'Toán 1': 30000}}}},
+        group: {id: 'subject:kem:overview:56000', subjectIds: ['kem']}, selectedSubjectIds: ['kem'], newRate: 62000}));
+    assert.equal(preview.mergedRates['Kèm 1:1 (báo Bài)'], 62000);
+    assert.equal(preview.mergedRates['Toán 1'], 30000);
+    assert.equal(Object.keys(preview.mergedRates).filter(name => /kèm/i.test(name)).length, 1);
+}
 console.log('salary-review-application.test.js: preserved rates, future periods, lifecycle locks, source completeness and key parity passed');

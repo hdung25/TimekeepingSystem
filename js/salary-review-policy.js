@@ -162,8 +162,11 @@
             }
             const path = [...ancestors].reverse().map(item => text(item.name)).concat(text(subject.name)).join(' / ');
             const normalized = key(path);
-            if (normalized.includes('lienket') || normalized.includes('tainha') || key(subject.name).includes('kem11')) return;
-            const closest = ancestors.find(item => item.isGroup === true);
+            if (normalized.includes('lienket') || normalized.includes('tainha')) return;
+            // Owner 07/12 (Thanh Nhàn): Kèm 1:1 tại trung tâm cũng được xét tăng — mỗi môn
+            // kèm là một dòng riêng (giá kèm thường khác giá lớp), không gộp vào nhóm lớp.
+            const tutoring = key(subject.name).includes('kem11');
+            const closest = tutoring ? null : ancestors.find(item => item.isGroup === true);
             let id = closest ? text(closest.id) : 'subject:' + text(subject.id);
             let name = closest ? ancestors.slice(ancestors.indexOf(closest)).reverse().map(item => text(item.name)).join(' / ') : text(subject.name);
             const match = /^toan(?:lop)?(\d{1,2})$/.exec(key(subject.name));
