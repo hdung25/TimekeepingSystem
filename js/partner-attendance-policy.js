@@ -105,6 +105,8 @@
         const upper = list => list.join(' ').toLocaleUpperCase('vi');
         if (words.length > 1 && SUBJECT_WORDS.has(words[0].toLocaleUpperCase('vi'))) return {unit: upper(words.slice(1)), subject: upper(words.slice(0, 1))};
         if (words.length > 1 && plain(words[0]) === 'LK') return {unit: upper(words.slice(1)), subject: ''};
+        // "MN ÁNH CẦU VỒNG" (mầm non) → Đơn vị "ÁNH CẦU VỒNG" (owner 07/12).
+        if (words.length > 1 && plain(words[0]) === 'MN') return {unit: upper(words.slice(1)), subject: ''};
         return {unit: upper(words), subject: ''};
     }
     function formatDuration(minutes) {

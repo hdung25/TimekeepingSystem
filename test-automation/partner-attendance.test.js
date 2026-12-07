@@ -110,6 +110,7 @@ vm.createContext(writerContext);vm.runInContext(fs.readFileSync(path.join(__dirn
     assert.deepEqual(policy.splitSchoolName('TTD VIDA'), {unit: 'VIDA', subject: 'TTD'});
     assert.deepEqual(policy.splitSchoolName('LK HOA TRẠNG NGUYÊN'), {unit: 'HOA TRẠNG NGUYÊN', subject: ''});
     assert.deepEqual(policy.splitSchoolName('Ánh Cầu Vồng'), {unit: 'ÁNH CẦU VỒNG', subject: ''});
+    assert.deepEqual(policy.splitSchoolName('MN ÁNH CẦU VỒNG'), {unit: 'ÁNH CẦU VỒNG', subject: ''});
     assert.equal(policy.formatDuration(30), '30 phút');
     assert.equal(policy.formatDuration(120), '2 giờ');
     assert.equal(policy.formatDuration(80), '1 giờ 20 phút');
