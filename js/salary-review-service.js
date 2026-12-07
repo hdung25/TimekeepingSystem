@@ -293,7 +293,25 @@
         });
         return patch;
     }
+    // True when the teacher part of this month's payroll was calculated (draft,
+    // sent, revision draft or ambiguous legacy) — its prices are then in use.
+    function teacherPayrollCalculated(doc) {
+        if(!doc)return false;
+        const state=D().getPayslipLifecycleState(doc.published||{});
+        const role=String(doc.published?.role||'');
+        const ambiguousLegacy=doc.published&&!state.has_tt&&!['tiep-tan','tiep_tan','receptionist'].includes(role)&&
+            ['details','netPay','baseSalary','status'].some(k=>Object.prototype.hasOwnProperty.call(doc.published,k));
+        return !!(state.has_gv||state.locked_gv||ambiguousLegacy||doc.revisionDrafts?.gv||['giao-vien','giao_vien','teacher'].includes(role));
+    }
+    const monthLabel=month=>'tháng '+Number(String(month).slice(5))+'/'+String(month).slice(0,4);
     async function cancelApplication(staffId,groupId,reason,expectedRevision) {
+        return revertApproval(staffId,groupId,reason,expectedRevision,null);
+    }
+    // undo = {decisionId}: "Hoàn tác" on the board. Unlike cancel it also works
+    // after the effective date, as long as no teacher payroll from the target
+    // month on was calculated; later-month prices still holding the raised value
+    // (saved there after the approval) go back to the old price as well.
+    async function revertApproval(staffId,groupId,reason,expectedRevision,undo) {
         const actor=await admin();reason=text(reason);
         if(!reason)throw Error('Nhập lý do hủy mức mới.');
         const profileRef=document(PROFILES,staffId),cancelRef=profileRef.collection('history').doc();
@@ -302,7 +320,10 @@
             const snap=await tx.get(profileRef),profile=snap.exists?snap.data():null;
             checkRevision(profile,expectedRevision);
             const group=(profile?.groups||[]).find(g=>g.id===groupId),scheduled=group?.scheduledChange;
-            if(!scheduled||scheduled.effectiveFrom<=P().dateKey())throw Error('Chỉ hủy được mức mới trước ngày hiệu lực. Mức đã áp dụng cần hiệu chỉnh qua bảng lương.');
+            const today=P().dateKey();
+            if(undo){
+                if(!scheduled||scheduled.operationId!==undo.decisionId||group.lastDecisionId!==undo.decisionId)throw Error('Quyết định này không còn là quyết định gần nhất của nhóm. Bấm Tải lại rồi thử lại.');
+            }else if(!scheduled||scheduled.effectiveFrom<=today)throw Error('Chỉ hủy được mức mới trước ngày hiệu lực. Mức đã áp dụng cần hiệu chỉnh qua bảng lương.');
             const originalRef=profileRef.collection('history').doc(scheduled.operationId);
             const targetRef=document('salary_settings_monthly',scheduled.targetMonth+'_'+staffId);
             const [originalSnap,targetSnap]=await Promise.all([tx.get(originalRef),tx.get(targetRef)]);
@@ -312,6 +333,9 @@
             const lifts=(original?.carried||[]).filter(item=>item&&item.month&&Array.isArray(item.lifted)&&item.lifted.length);
             const liftRefs=lifts.map(item=>document('salary_settings_monthly',item.month+'_'+staffId));
             const liftSnaps=await Promise.all(liftRefs.map(ref=>tx.get(ref)));
+            const laterMonths=undo?A().followingMonths(scheduled.targetMonth,today.slice(0,7)):[];
+            const laterRefs=laterMonths.map(month=>document('salary_settings_monthly',month+'_'+staffId));
+            const laterSnaps=await Promise.all(laterRefs.map(ref=>tx.get(ref)));
             if(!original||original.kind!=='approved'||original.groupId!==groupId||original.targetMonth!==scheduled.targetMonth||!targetDoc)sourceChanged();
             const key=original.effectiveRoleKey;
             if(!['giao_vien','giao-vien'].includes(key))sourceChanged();
@@ -321,13 +345,18 @@
             // raised, and only while they still hold the approved value.
             const exact=stable(targetDoc[key])===stable(original.afterRole);
             const ratePatch=exact?null:decisionRevert(original,targetDoc[key]);
-            const state=D().getPayslipLifecycleState(targetDoc.published||{});
-            const role=String(targetDoc.published?.role||'');
-            const ambiguousLegacy=targetDoc.published&&!state.has_tt&&!['tiep-tan','tiep_tan','receptionist'].includes(role)&&
-                ['details','netPay','baseSalary','status'].some(k=>Object.prototype.hasOwnProperty.call(targetDoc.published,k));
-            if(state.has_gv||state.locked_gv||ambiguousLegacy||targetDoc.revisionDrafts?.gv||['giao-vien','giao_vien','teacher'].includes(role))
-                throw Error('Tháng đích đã có bản tính giáo viên. Cần đối chiếu bảng lương trước khi hủy mức mới.');
-            if(stable(group)!==stable(original.afterGroup))throw Error('Nhóm xét đã thay đổi sau quyết định. Tải lại và đối chiếu trước khi hủy.');
+            if(teacherPayrollCalculated(targetDoc))
+                throw Error(undo?'Lương giáo viên '+monthLabel(scheduled.targetMonth)+' đã được tính với giá mới nên không tự hoàn tác (tránh lệch phiếu lương). Sửa giá trong Tính lương tháng đó nếu cần.'
+                    :'Tháng đích đã có bản tính giáo viên. Cần đối chiếu bảng lương trước khi hủy mức mới.');
+            laterMonths.forEach((month,i)=>{
+                if(month<=today.slice(0,7)&&teacherPayrollCalculated(laterSnaps[i].exists?laterSnaps[i].data():null))
+                    throw Error('Lương giáo viên '+monthLabel(month)+' đã được tính (dùng giá mới) nên không tự hoàn tác. Sửa giá trong Tính lương nếu cần.');
+            });
+            if(undo){
+                // The review metadata may have been re-saved since; the decision itself must be intact.
+                const same=(a,b)=>Number(a?.currentRate)===Number(b?.currentRate)&&stable([...(a?.subjectIds||[])].sort())===stable([...(b?.subjectIds||[])].sort());
+                if(!same(group,original.afterGroup))throw Error('Mức hoặc môn của nhóm đã đổi sau khi duyệt. Mở Chi tiết để đối chiếu trước khi hoàn tác.');
+            }else if(stable(group)!==stable(original.afterGroup))throw Error('Nhóm xét đã thay đổi sau quyết định. Tải lại và đối chiếu trước khi hủy.');
             const restored={...original.beforeGroup};
             const restoredIds=new Set(restored.subjectIds||[]);
             if((profile.groups||[]).some(g=>g.id!==groupId&&g.enabled!==false&&(g.subjectIds||[]).some(id=>restoredIds.has(id))))
@@ -342,22 +371,85 @@
                     return [lift.name,lift.beforeRate];
                 }))}}};
             });
+            // Undo: later months that now hold the raised price (saved after the
+            // approval, e.g. by opening that month's salary popup) go back too.
+            const raised=new Map();
+            (original.changes||[]).forEach(c=>raised.set(c.name,{before:Number(c.beforeRate),after:Number(c.afterRate??original.newRate)}));
+            (original.followers||[]).forEach(f=>raised.set(f.name,{before:Number(f.beforeRate),after:Number(f.afterRate)}));
+            const revertedMonths=[];
+            laterMonths.forEach((month,i)=>{
+                const doc=laterSnaps[i].exists?laterSnaps[i].data():null;if(!doc)return;
+                const lifted=new Set((lifts.find(item=>item.month===month)?.lifted||[]).map(l=>l.name));
+                ['giao_vien','giao-vien'].forEach(roleKey=>{
+                    const rates=doc[roleKey]?.class_rates;if(!rates||typeof rates!=='object')return;
+                    const patch={};
+                    raised.forEach((v,name)=>{
+                        if(lifted.has(name)||!Number.isFinite(v.after)||Number(rates[name])!==v.after||!Object.prototype.hasOwnProperty.call(rates,name))return;
+                        patch[name]=v.before>0?v.before:root.firebase.firestore.FieldValue.delete();
+                    });
+                    if(!Object.keys(patch).length)return;
+                    liftUpdates.push({ref:laterRefs[i],patch:{[roleKey]:{class_rates:patch}}});
+                    if(!revertedMonths.includes(month))revertedMonths.push(month);
+                });
+            });
             if(exact)tx.update(targetRef,{[key]:original.beforeRoleExists?original.beforeRole:root.firebase.firestore.FieldValue.delete()});
             else tx.set(targetRef,{[key]:{class_rates:ratePatch}},{merge:true});
             liftUpdates.forEach(({ref,patch})=>tx.set(ref,patch,{merge:true}));
             tx.update(profileRef,{groups:profile.groups.map(g=>g.id===groupId?restored:g),revision,updatedAt:createdAt,updatedBy:actor.uid,lastHistoryId:cancelRef.id});
             tx.set(cancelRef,{kind:'cancelled',operationId:scheduled.operationId,groupId,groupName:group.name,reason,targetMonth:scheduled.targetMonth,
-                beforeGroup:group,afterGroup:restored,revision,createdAt,recordedAt:serverTimestamp(),actorUid:actor.uid,actorUserId:actor.userId});
+                beforeGroup:group,afterGroup:restored,...(undo?{undo:true,revertedMonths}:{}),revision,createdAt,recordedAt:serverTimestamp(),actorUid:actor.uid,actorUserId:actor.userId});
             cancelledMonth=scheduled.targetMonth;
-            return {cancelled:true,operationId:scheduled.operationId};
+            return {cancelled:true,operationId:scheduled.operationId,targetMonth:scheduled.targetMonth,revertedMonths};
         });
         if(cancelledMonth)[cancelledMonth,...A().followingMonths(cancelledMonth,P().dateKey().slice(0,7))].forEach(month=>D()._invalidate?.(`all_monthly_salary_settings_${month}`));
         return result;
+    }
+    // "Hoàn tác" on the board: the latest decision of one group, read for the
+    // confirm text. Only decisions made on the review page can be undone.
+    const UNDO_KINDS=['approved','deferred','not_increased'];
+    async function lastDecision(staffId,groupId) {
+        await admin();
+        const profile=await read(document(PROFILES,staffId));
+        const group=(profile?.groups||[]).find(g=>g.id===groupId);
+        if(!group||!group.lastDecisionId)return null;
+        const decision=await read(document(PROFILES,staffId).collection('history').doc(group.lastDecisionId));
+        if(!decision||!UNDO_KINDS.includes(decision.kind)||decision.groupId!==groupId)return null;
+        return {id:group.lastDecisionId,revision:Number(profile.revision||0),kind:decision.kind,reason:text(decision.reason),createdAt:text(decision.createdAt),
+            nextReviewDate:text(decision.nextReviewDate),previousNextReviewDate:text(decision.beforeGroup?.nextReviewDate),
+            newRate:decision.newRate??null,previousRate:decision.beforeGroup?.currentRate??null,targetMonth:text(decision.targetMonth),effectiveFrom:text(decision.effectiveFrom)};
+    }
+    async function undoDecision(staffId,groupId,decisionId,expectedRevision) {
+        const actor=await admin();
+        const ref=document(PROFILES,staffId),decisionRef=ref.collection('history').doc(text(decisionId,200)||'-');
+        const decision=await read(decisionRef);
+        if(!decision||!UNDO_KINDS.includes(decision.kind)||decision.groupId!==groupId)throw Error('Không tìm thấy quyết định để hoàn tác. Bấm Tải lại.');
+        if(decision.kind==='approved'){
+            const done=await revertApproval(staffId,groupId,'Hoàn tác duyệt tăng '+Number(decision.newRate||0).toLocaleString('vi-VN')+'đ',expectedRevision,{decisionId});
+            return {...done,kind:'approved'};
+        }
+        const audit=ref.collection('history').doc();
+        await database().runTransaction(async tx=>{
+            const [snap,decisionSnap]=await Promise.all([tx.get(ref),tx.get(decisionRef)]);
+            const before=snap.exists?snap.data():{};checkRevision(before,expectedRevision);
+            if(!decisionSnap.exists)sourceChanged();
+            const groups=(before.groups||[]).map(g=>({...g})),group=groups.find(g=>g.id===groupId);
+            if(!group||group.lastDecisionId!==decisionId)throw Error('Quyết định này không còn là quyết định gần nhất của nhóm. Bấm Tải lại rồi thử lại.');
+            if(text(group.nextReviewDate)!==text(decision.afterGroup?.nextReviewDate))throw Error('Hạn xét của nhóm đã được sửa sau quyết định này. Sửa trực tiếp ở ô Hạn xét.');
+            const previous=decision.beforeGroup||{};
+            group.nextReviewDate=text(previous.nextReviewDate);
+            if(previous.lastDecisionId)group.lastDecisionId=previous.lastDecisionId;else delete group.lastDecisionId;
+            const createdAt=new Date().toISOString(),revision=Number(before.revision||0)+1;
+            tx.update(ref,{groups,revision,updatedAt:createdAt,updatedBy:actor.uid,lastHistoryId:audit.id});
+            tx.set(audit,{kind:'undone',operationId:decisionId,undoneKind:decision.kind,groupId,groupName:group.name,
+                reason:'Hoàn tác: '+text(decision.reason,1900),beforeGroup:(before.groups||[]).find(g=>g.id===groupId),afterGroup:group,
+                actorUid:actor.uid,actorUserId:actor.userId,createdAt,revision,recordedAt:serverTimestamp()});
+        });
+        return {undone:true,kind:decision.kind};
     }
     async function queue() {
         await admin();const [profiles,config]=await Promise.all([all(PROFILES),read(document(SETTINGS,'default'))]);
         return {profiles,config:settings(config||{})};
     }
     root.SalaryReviewService={defaults,stable,admin,read,all,document,loadIndex,loadEvidence,calculateBenchmark,saveSettings,saveProfile,decide,queue,normalizeGroup,
-        prepareApplication,applyApplication,cancelApplication};
+        prepareApplication,applyApplication,cancelApplication,lastDecision,undoDecision};
 })(window);

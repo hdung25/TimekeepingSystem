@@ -245,5 +245,80 @@ const profileKey='salary_review_profiles/teacher',targetKey='salary_settings_mon
         await assert.rejects(h.service.applyApplication(prepared),/sang tháng mới/);
         assert.equal(h.commits(),0,'reviewed proposal must not become retroactive while left open overnight');
     }
+    // v290 "Hoàn tác": undo the latest decision of a group, one step at a time.
+    {
+        const h=harness();
+        await h.service.decide('teacher','english',{kind:'deferred',reason:'Hẹn xét lại sau 1 tháng',nextReviewDate:'2026-10-19'},1);
+        await h.service.decide('teacher','english',{kind:'not_increased',reason:'Giữ nguyên giá',nextReviewDate:'2026-12-19'},2);
+        const last=await h.service.lastDecision('teacher','english');
+        assert.equal(last.kind,'not_increased');assert.equal(last.previousNextReviewDate,'2026-10-19');
+        await assert.rejects(h.service.undoDecision('teacher','english','wrong-id',3),/Không tìm thấy/);
+        const r1=await h.service.undoDecision('teacher','english',last.id,3);
+        assert.equal(r1.kind,'not_increased');
+        let g=h.read(profileKey).groups[1];
+        assert.equal(g.nextReviewDate,'2026-10-19','back to the deferred date');
+        const prev=await h.service.lastDecision('teacher','english');
+        assert.equal(prev.kind,'deferred');
+        await assert.rejects(h.service.undoDecision('teacher','english',last.id,4),/Không tìm thấy|không còn là quyết định gần nhất/,'the same decision cannot be undone twice');
+        await h.service.undoDecision('teacher','english',prev.id,4);
+        g=h.read(profileKey).groups[1];
+        assert.equal(g.nextReviewDate,'');assert.equal('lastDecisionId' in g,false);
+        assert.equal(await h.service.lastDecision('teacher','english'),null);
+        assert.equal(h.read(profileKey).groups[0].nextReviewDate,undefined,'other group untouched');
+        assert.ok(h.audit().some(([,d])=>d.kind==='undone'&&d.undoneKind==='deferred'));
+        assert.equal(h.read('salary_settings_monthly/2026-09_teacher').giao_vien.class_rates.E1,50000,'decide undo never touches prices');
+    }
+    {
+        // Due date edited by hand after the decision: refuse, change nothing.
+        const h=harness();
+        await h.service.decide('teacher','english',{kind:'deferred',reason:'later',nextReviewDate:'2026-10-19'},1);
+        const p=h.read(profileKey);p.groups[1].nextReviewDate='2026-11-30';h.write(profileKey,p);
+        const last=await h.service.lastDecision('teacher','english'),before=copy([...h.store]);
+        await assert.rejects(h.service.undoDecision('teacher','english',last.id,2),/Hạn xét/);
+        assert.deepEqual([...h.store],before);
+    }
+    {
+        // Approval already in effect (today past effectiveFrom), later month saved
+        // the raised price: undo puts both months back, deferral first.
+        const h=harness(),decKey='salary_settings_monthly/2026-12_teacher';
+        const prepared=await prepare(h);await h.service.applyApplication(prepared);
+        h.today('2026-12-05');
+        h.write(decKey,{giao_vien:{class_rates:{'Toán 1':36000,E1:55000}}});
+        await h.service.decide('teacher','primary',{kind:'deferred',reason:'Hẹn xét lại sau 1 tháng',nextReviewDate:'2027-01-05'},2);
+        await assert.rejects(h.service.cancelApplication('teacher','primary','x',3),/chờ hiệu lực|trước ngày hiệu lực/,'plain cancel still refuses an effective raise');
+        const d1=await h.service.lastDecision('teacher','primary');assert.equal(d1.kind,'deferred');
+        await h.service.undoDecision('teacher','primary',d1.id,3);
+        const d2=await h.service.lastDecision('teacher','primary');
+        assert.equal(d2.kind,'approved');assert.equal(d2.previousRate,30000);assert.equal(d2.newRate,36000);
+        const done=await h.service.undoDecision('teacher','primary',d2.id,4);
+        assert.deepEqual(done.revertedMonths,['2026-12']);
+        assert.equal(h.read(targetKey).giao_vien,undefined,'target month role created by the approval removed');
+        assert.equal(h.read(decKey).giao_vien.class_rates['Toán 1'],30000,'later month that saved the raised price goes back');
+        assert.equal(h.read(decKey).giao_vien.class_rates.E1,55000,'other prices kept');
+        assert.equal(h.read(profileKey).groups[0].currentRate,30000);
+        assert.deepEqual(h.read(profileKey).groups[0].subjectIds,['m1','m2']);
+        assert.ok(h.audit().some(([,d])=>d.kind==='cancelled'&&d.undo===true));
+    }
+    {
+        // A teacher payroll calculated in the target month or a later month blocks the undo.
+        for(const month of ['2026-10','2026-11']){
+            const h=harness(),prepared=await prepare(h);await h.service.applyApplication(prepared);
+            h.today('2026-12-05');
+            const key='salary_settings_monthly/'+month+'_teacher';
+            h.write(key,{...(h.read(key)||{}),published:{role:'giao-vien',status:'draft',details:{netPay:99}}});
+            const d=await h.service.lastDecision('teacher','primary'),before=copy([...h.store]);
+            await assert.rejects(h.service.undoDecision('teacher','primary',d.id,2),/đã được tính/);
+            assert.deepEqual([...h.store],before,'refused undo writes nothing');
+        }
+    }
+    {
+        // Rate changed again after approval (edited in payroll): refuse.
+        const h=harness(),prepared=await prepare(h);await h.service.applyApplication(prepared);
+        h.today('2026-11-02');
+        const p=h.read(profileKey);p.groups[0].currentRate=38000;h.write(profileKey,p);
+        const d=await h.service.lastDecision('teacher','primary'),before=copy([...h.store]);
+        await assert.rejects(h.service.undoDecision('teacher','primary',d.id,2),/đã đổi sau khi duyệt/);
+        assert.deepEqual([...h.store],before);
+    }
     console.log('salary-review-service.test.js: atomic apply/cancel, source CAS, retry, idempotency, legacy preservation and permissions passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

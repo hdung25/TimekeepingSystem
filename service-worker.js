@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v289-kem-review-20261207';
+const APP_RELEASE = 'tdt-chamcong-v290-review-undo-20261207';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -41,16 +41,16 @@ const STATIC_ASSETS = Array.from(new Set([
     '/css/app-ui.css?v=20261003-chain-v1',
     '/css/login.css?v=20260927-login-v3',
     '/css/shift-oversight.css?v=20260816-cross-branch-auto-v1',
-    '/css/salary-review.css?v=20261207-rate-hist-v286',
+    '/css/salary-review.css?v=20261207-review-undo-v290',
     '/js/salary-review-policy.js?v=20261207-kem-review-v289',
     '/js/salary-review-application.js?v=20261207-rate-hist-v286',
-    '/js/salary-review-service.js?v=20261030-makeup-delete-v1',
+    '/js/salary-review-service.js?v=20261207-review-undo-v290',
     '/js/salary-review-notifications.js?v=20261008-owner-round-v1',
-    '/js/salary-review.js?v=20261030-makeup-delete-v1',
+    '/js/salary-review.js?v=20261207-review-undo-v290',
     '/js/salary-review-overview-policy.js?v=20261110-review-id-v1',
     '/js/salary-review-board-policy.js?v=20261207-rate-hist-v286',
-    '/js/salary-review-history.js?v=20261207-kem-review-v289',
-    '/js/salary-review-board.js?v=20261207-kem-review-v289',
+    '/js/salary-review-history.js?v=20261207-review-undo-v290',
+    '/js/salary-review-board.js?v=20261207-review-undo-v290',
     '/js/reception-salary-review.js?v=20261108-keep-button-v1',
     '/js/payslip-schedule-core.js?v=20261008-owner-round-v1',
     '/js/payslip-schedule.js?v=20261008-owner-round-v1',

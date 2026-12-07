@@ -53,11 +53,13 @@
         };
     }
 
-    const KIND_LABEL = { approved: 'Duyệt tăng', cancelled: 'Hủy mức đã duyệt', not_increased: 'Chưa tăng', deferred: 'Hẹn xét lại' };
+    const KIND_LABEL = { approved: 'Duyệt tăng', cancelled: 'Hủy mức đã duyệt', not_increased: 'Chưa tăng', deferred: 'Hẹn xét lại', undone: 'Hoàn tác' };
     // Quyết định trên trang Xét tăng lương, mới nhất trước.
     function decisions(historyDocs) {
+        // Quyết định đã bị "Hoàn tác" vẫn hiện trong lịch sử, có ghi chú.
+        const undone = new Set((historyDocs || []).filter(doc => doc && (doc.kind === 'undone' || (doc.kind === 'cancelled' && doc.undo))).map(doc => text(doc.operationId)).filter(Boolean));
         return (historyDocs || []).filter(doc => KIND_LABEL[doc && doc.kind]).map(doc => ({
-            id: text(doc.id), kind: doc.kind, label: KIND_LABEL[doc.kind], date: text(doc.createdAt).slice(0, 10),
+            id: text(doc.id), kind: doc.kind, label: KIND_LABEL[doc.kind] + (undone.has(text(doc.id)) ? ' (đã hoàn tác)' : '') + (doc.kind === 'cancelled' && doc.undo ? ' (hoàn tác)' : ''), date: text(doc.createdAt).slice(0, 10),
             createdAt: text(doc.createdAt), groupName: text(doc.groupName).replace(/ · [\d.]+ đ$/, ''),
             reason: text(doc.reason), targetMonth: text(doc.targetMonth), effectiveFrom: text(doc.effectiveFrom),
             newRate: positive(doc.newRate), nextReviewDate: text(doc.nextReviewDate), operationId: text(doc.operationId),

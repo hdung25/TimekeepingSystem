@@ -9,7 +9,7 @@
     const clone = value => JSON.parse(JSON.stringify(value));
     const state = {index:null,staffId:'',groupId:'',evidence:null,draft:null,inferred:[],stats:null,dirty:false,busy:false,loading:false,month:'',epoch:0,benchmark:null,cache:new Map()};
     const sourceLabels = {monthly_config:'Giá tháng',monthly_legacy_config:'Giá tháng (cũ)',published_snapshot:'Phiếu đã gửi',legacy_salary_settings:'Cấu hình lương cũ',personnel_subject_config:'Giá môn trong nhân sự',personnel_class_config:'Giá lớp trong nhân sự',personnel_group_config:'Giá nhóm trong nhân sự'};
-    const decisionLabels = {profile:'Lưu hồ sơ',approved:'Duyệt mức mới',applied:'Duyệt mức mới',application:'Duyệt mức mới',cancelled:'Hủy mức chờ hiệu lực',cancel_application:'Hủy mức chờ hiệu lực',deferred:'Hẹn xét lại',not_increased:'Chưa tăng',settings:'Đổi quy định'};
+    const decisionLabels = {profile:'Lưu hồ sơ',approved:'Duyệt mức mới',applied:'Duyệt mức mới',application:'Duyệt mức mới',cancelled:'Hủy mức chờ hiệu lực',cancel_application:'Hủy mức chờ hiệu lực',deferred:'Hẹn xét lại',not_increased:'Chưa tăng',undone:'Hoàn tác quyết định',settings:'Đổi quy định'};
     const today = () => P.dateKey();
     const currentGroup = () => state.draft?.groups.find(g => g.id === state.groupId);
     function message(text,isError=false) { $('sr-message').textContent=text; $('sr-message').classList.toggle('error',isError); }

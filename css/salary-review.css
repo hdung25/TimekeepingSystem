@@ -47,6 +47,7 @@
 .srb-btn:hover{background:#f1f5f9}.srb-primary{background:#047857;border-color:#047857;color:#fff}.srb-primary:hover{background:#065f46}
 .srb-ghost{border-color:transparent;background:transparent;color:#047857}
 .srb-act{text-align:right}
+.srb-undo{display:block;margin:.3rem 0 0 auto;padding:.2rem .5rem;font-size:.8rem;color:#b45309}.srb-undo:hover{background:#fef3c7}
 .srb-panel{padding:.9rem 1rem 1.1rem 3.1rem;border-top:1px dashed #d1e3d8;background:#f6faf7}
 .srb-fields{display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end}
 .srb-fields label,.srb-baseline,.srb-subform label{display:flex;flex-direction:column;gap:.3rem;font-size:.78rem;font-weight:600;color:#475569}

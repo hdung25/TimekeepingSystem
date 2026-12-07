@@ -372,6 +372,29 @@ async function main() {
     assert.equal(deferredGroup.nextReviewDate, Policy.addMonths(today, 1));
     assert.equal(deferredGroup.confirmed, true);
     assert.equal((await readRecord('salary_settings_monthly/' + future + '_' + staff)).giao_vien.class_rates['Toán 2'], 34000);
+    // v290 "Hoàn tác": the deferral clicked by mistake goes back, then is redone.
+    const pricesBeforeUndo = { ...(await snapshotSources()), future: await readRecord('salary_settings_monthly/' + future + '_' + staff) };
+    await page.waitForSelector(`[data-action="undo"][data-key="${staffMath2}"]`, { visible: true });
+    await shot('board-undo-button');
+    await click(`[data-action="undo"][data-key="${staffMath2}"]`);
+    await boardReady(); assert.equal(await boardError(), '');
+    assert.match(await page.$eval(`.srb-row[data-key="${staffMath2}"]`, e => e.innerText), /Đã hoàn tác/);
+    const undoneGroup = (await readRecord('salary_review_profiles/' + staff)).groups.find(g => g.id === 'review-math:level1:overview:34000');
+    assert.equal(undoneGroup.nextReviewDate, ''); assert.equal(undoneGroup.confirmed, true);
+    assert.equal(await page.$(`[data-action="undo"][data-key="${staffMath2}"]`), null, 'nothing left to undo on this group');
+    assert.deepEqual({ ...(await snapshotSources()), future: await readRecord('salary_settings_monthly/' + future + '_' + staff) }, pricesBeforeUndo, 'undoing a deferral never touches prices');
+    await click(`[data-action="toggle"][data-key="${staffMath2}"]`);
+    await click(`[data-action="defer"][data-key="${staffMath2}"]`);
+    await boardReady(); assert.equal(await boardError(), '');
+    assert.equal((await readRecord('salary_review_profiles/' + staff)).groups.find(g => g.id === 'review-math:level1:overview:34000').nextReviewDate, Policy.addMonths(today, 1));
+    // A back-dated raise whose month already has a teacher payroll draft is refused, nothing written.
+    const thirdBefore = await readRecord('salary_review_profiles/' + third), thirdPrevBefore = await readRecord('salary_settings_monthly/' + previous + '_' + third);
+    await click(`[data-action="undo"][data-key="${thirdKey}"]`);
+    await boardReady();
+    assert.match(await page.$eval(`.srb-row[data-key="${thirdKey}"]`, e => e.innerText), /đã được tính/);
+    assert.deepEqual(await readRecord('salary_review_profiles/' + third), thirdBefore);
+    assert.deepEqual(await readRecord('salary_settings_monthly/' + previous + '_' + third), thirdPrevBefore);
+    evidence.results.push('Hoàn tác: deferral undone and redone; undo of a calculated month refused without writes');
 
     // Setup popup: click the due cell, edit baseline kind/date + cycle, live preview, save.
     const secondMath2 = second + '|review-math:level1:overview:34000';

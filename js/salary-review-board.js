@@ -267,7 +267,8 @@
             ? `<button type="button" class="srb-btn" data-action="setup" data-key="${esc(row.key)}">Sửa quyết định</button>`
             : !row.group
             ? `<button type="button" class="srb-btn" data-action="detail" data-key="${esc(row.key)}">Chi tiết</button>`
-            : `<button type="button" class="srb-btn ${open ? '' : 'srb-primary'}" data-action="toggle" data-key="${esc(row.key)}" aria-expanded="${open}">${open ? 'Đóng' : 'Xét tăng'}</button>`;
+            : `<button type="button" class="srb-btn ${open ? '' : 'srb-primary'}" data-action="toggle" data-key="${esc(row.key)}" aria-expanded="${open}">${open ? 'Đóng' : 'Xét tăng'}</button>` +
+              (row.group.lastDecisionId ? `<button type="button" class="srb-btn srb-ghost srb-undo" data-action="undo" data-key="${esc(row.key)}" title="Bấm nhầm? Đưa nhóm môn này về như trước quyết định gần nhất">↶ Hoàn tác</button>` : '');
         return `<article class="srb-row${grouped ? ' srb-group-row' : ''}${open ? ' open' : ''}${state.selected.has(row.key) ? ' selected' : ''}" data-key="${esc(row.key)}">
             <div class="srb-line">
                 <span>${selectable ? `<input type="checkbox" data-select="${esc(row.key)}" aria-label="Chọn ${esc(row.name)}" ${state.selected.has(row.key) ? 'checked' : ''}>` : ''}</span>
@@ -403,6 +404,7 @@
             <button type="button" class="srb-btn srb-primary" data-action="bulk-increase">Tăng 1 bậc…</button>
             <button type="button" class="srb-btn" data-action="bulk-defer">Hẹn lại 1 tháng</button>
             <button type="button" class="srb-btn" data-action="bulk-setup">Thiết lập mốc, chu kỳ…</button>
+            ${rows.some(row => row.group.lastDecisionId) ? `<button type="button" class="srb-btn" data-action="bulk-undo" title="Hoàn tác quyết định gần nhất của các dòng đã chọn">↶ Hoàn tác (${rows.filter(row => row.group.lastDecisionId).length})</button>` : ''}
             ${unconfirmed ? `<button type="button" class="srb-btn" data-action="bulk-track">Lưu mốc ước tính (${unconfirmed})</button>` : ''}
             <button type="button" class="srb-btn srb-ghost" data-action="bulk-clear">Bỏ chọn</button></div>`;
     }
@@ -1014,11 +1016,56 @@
     });
     $('srb-note-dialog').addEventListener('cancel', event => { event.preventDefault(); closeNotes(false); });
 
+    // ---------- hoàn tác (bấm nhầm) ----------
+    // Owner 07/12: "bấm lộn hoặc sai xét tăng lương thì có nút back lại rồi chỉnh sửa".
+    // Undo = the latest decision of ONE subject group only (Hẹn lại / Giữ nguyên /
+    // Chưa tăng / Duyệt tăng). Each undo steps back one decision.
+    function describeDecision(row, d) {
+        const what = row.subjects.map(s => s.name).join(', ');
+        if (d.kind === 'approved') return `${what}: bỏ duyệt tăng ${money(d.previousRate)} → ${money(d.newRate)} (từ ${vnMonth(d.targetMonth).toLowerCase()}), giá trở về ${money(d.previousRate)}`;
+        const label = d.kind === 'deferred' ? 'Hẹn lại' : /giữ nguyên/i.test(d.reason) ? 'Giữ nguyên' : 'Chưa tăng';
+        const back = d.previousNextReviewDate ? 'hạn xét trở về ' + vnDate(d.previousNextReviewDate) : 'hạn xét tính lại theo chu kỳ';
+        return `${what}: bỏ "${label}${d.nextReviewDate ? ' đến ' + vnDate(d.nextReviewDate) : ''}", ${back}`;
+    }
+    async function undoRow(row, decision) {
+        const profile = await freshProfile(row.staffId); // several rows of one teacher: revision moves after each undo
+        const done = await S.undoDecision(row.staffId, row.group.id, decision.id, profile.revision || 0);
+        await freshProfile(row.staffId);
+        if (done.kind === 'approved') await refreshStaffSources(row.staffId).catch(() => {});
+        rebuild();
+        const later = (done.revertedMonths || []).length ? ` Đã đặt lại giá ${done.revertedMonths.map(m => vnMonth(m).toLowerCase()).join(', ')}.` : '';
+        return done.kind === 'approved'
+            ? `Đã hoàn tác: giá trở về ${money(decision.previousRate)}.${later} Bấm "Xét tăng" để duyệt lại.`
+            : `Đã hoàn tác "${decision.kind === 'deferred' ? 'Hẹn lại' : 'Giữ nguyên / Chưa tăng'}". Bấm "Xét tăng" để chọn lại.`;
+    }
+    function undoRows(keys) {
+        withWrite(async () => {
+            const rows = keys.map(rowByKey).filter(row => row && row.group && row.group.lastDecisionId && !row.pending);
+            const items = [], missing = [];
+            for (const row of rows) {
+                const decision = await S.lastDecision(row.staffId, row.group.id);
+                if (decision) items.push({ row, decision }); else missing.push(row);
+            }
+            missing.forEach(row => { state.results[row.key] = { text: 'Không có quyết định nào hoàn tác được ở dòng này.', error: true }; });
+            if (!items.length) { message('Không có quyết định nào hoàn tác được.', true); return; }
+            const lines = items.slice(0, 12).map(({ row, decision }) => '• ' + row.name + ' — ' + describeDecision(row, decision));
+            if (items.length > 12) lines.push(`… và ${items.length - 12} dòng nữa`);
+            if (!window.confirm(`Hoàn tác quyết định gần nhất của ${items.length} dòng?\n\n${lines.join('\n')}`)) return;
+            let ok = 0; const failed = [];
+            for (const { row, decision } of items) {
+                try { state.results[row.key] = { text: await undoRow(row, decision) }; state.selected.delete(row.key); ok++; }
+                catch (error) { state.results[row.key] = { text: 'Chưa hoàn tác: ' + error.message, error: true }; failed.push(row.name); }
+            }
+            message(`Đã hoàn tác ${ok}/${items.length} dòng.` + (failed.length ? ' Chưa hoàn tác: ' + failed.join(', ') + ' (xem lý do dưới từng dòng).' : ''), failed.length > 0);
+        });
+    }
+
     // ---------- events ----------
     function runRow(key, action) {
         const row = rowByKey(key); if (!row) return;
         const draft = draftFor(row);
         if (action === 'toggle') { state.open = state.open === key ? '' : key; render(); return; }
+        if (action === 'undo') { undoRows([key]); return; }
         if (action === 'detail') { showDetail(row.staffId); return; }
         if (action === 'pick') return;
         if (action === 'not') { draft.mode = 'not'; render(); return; }
@@ -1119,6 +1166,7 @@
     function bulkAction(action) {
         const rows = [...state.selected].map(rowByKey).filter(row => row && row.group && !row.pending && !row.disabled);
         if (action === 'bulk-clear') { state.selected.clear(); render(); return; }
+        if (action === 'bulk-undo') { undoRows(rows.map(row => row.key)); return; }
         if (action === 'bulk-cancel') { state.bulk = null; render(); return; }
         if (action === 'bulk-increase') {
             if (!rows.length) return;
