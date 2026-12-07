@@ -376,6 +376,8 @@ function getHolidayName(dateStr) {
     if (m === 5 && d === 1) return "1/5";
     if (m === 9 && d === 2) return "2/9";
     if (y === 2026 && m === 9 && d === 1) return "Lễ 2/9"; // Năm 2026 nghỉ Quốc khánh 01–02/09
+    if (y >= 2026 && m === 7 && d === 27) return "27/7";
+    if (y >= 2026 && m === 11 && d === 24) return "24/11";
 
     if (y === 2024) {
         if (m === 2 && (d >= 8 && d <= 14)) return "Tết";

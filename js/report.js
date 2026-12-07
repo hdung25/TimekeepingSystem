@@ -1168,6 +1168,8 @@ function getHolidayName(dateStr) {
     if (m === 5 && d === 1) return "Quốc tế LĐ";
     if (m === 9 && d === 2) return "Quốc Khánh";
     if (y === 2026 && m === 9 && d === 1) return "Quốc Khánh"; // Năm 2026 nghỉ Quốc khánh 01–02/09
+    if (y >= 2026 && m === 7 && d === 27) return "Thương binh Liệt sĩ";
+    if (y >= 2026 && m === 11 && d === 24) return "Ngày Văn hóa VN";
     if (m === 12 && d === 25) return "Giáng Sinh"; // Optional
 
     // 2. Variable Lunar Holidays (Hardcoded for 2024-2026)

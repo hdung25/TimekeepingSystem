@@ -85,6 +85,10 @@
         if (m === 5 && d === 1) return 'Quốc tế Lao động';
         if (m === 9 && d === 2) return 'Quốc khánh';
         if (dateKey === '2026-09-01') return 'Quốc khánh';
+        // Từ 2026 trung tâm nghỉ thêm 27/07 (Thương binh Liệt sĩ) và 24/11 (Ngày Văn hóa Việt Nam).
+        const y = date.getUTCFullYear();
+        if (y >= 2026 && m === 7 && d === 27) return 'Thương binh Liệt sĩ';
+        if (y >= 2026 && m === 11 && d === 24) return 'Ngày Văn hóa Việt Nam';
         return '';
     }
     function describeKeys(keys) {
@@ -173,6 +177,10 @@
             items.push(y === 2026
                 ? { from: '2026-09-01', to: '2026-09-02', name: 'Quốc khánh' }
                 : { from: `${y}-09-02`, to: `${y}-09-02`, name: 'Quốc khánh' });
+            if (y >= 2026) {
+                items.push({ from: `${y}-07-27`, to: `${y}-07-27`, name: 'Thương binh Liệt sĩ' });
+                items.push({ from: `${y}-11-24`, to: `${y}-11-24`, name: 'Ngày Văn hóa Việt Nam' });
+            }
         });
         const min = toDateKey(new Date(base.getTime() - LIST_LOOKBACK_DAYS * DAY_MS));
         const max = toDateKey(new Date(base.getTime() + 200 * DAY_MS));

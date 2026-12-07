@@ -74,8 +74,13 @@ const CH = require('../js/center-holidays.js');
     const presets = CH.presetHolidays(new Date('2026-09-27T05:00:00Z'));
     assert.deepEqual(presets.map(p => `${p.from}..${p.to} ${p.name}`), [
         '2026-09-01..2026-09-02 Quốc khánh',
+        '2026-11-24..2026-11-24 Ngày Văn hóa Việt Nam',
         '2027-01-01..2027-01-01 Tết Dương lịch'
     ], 'gợi ý: Quốc khánh vừa qua + ngày lễ sắp tới');
+    assert.equal(CH.officialHolidayName('2027-07-27'), 'Thương binh Liệt sĩ');
+    assert.equal(CH.officialHolidayName('2026-11-24'), 'Ngày Văn hóa Việt Nam');
+    assert.equal(CH.officialHolidayName('2025-11-24'), '', 'chỉ từ năm 2026');
+    assert.ok(CH.presetHolidays(new Date('2027-07-01T05:00:00Z')).some(p => p.from === '2027-07-27'), 'gợi ý 27/07');
 
     // ---------- Transaction (giả lập Firestore) ----------
     const stored = { centerClosures: { '2026-09-01': ['morning1'] } };
