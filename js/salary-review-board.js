@@ -425,6 +425,13 @@
     function rateChange(item) {
         return `<li><span>${esc(item.name)}</span><b>${item.before == null ? 'bắt đầu ' + money(item.after) : money(item.before) + ' → ' + money(item.after)}</b></li>`;
     }
+    // Owner 07/12: "cho hiển thị theo số tiền" — one line per rate, its classes after it.
+    function ratesByAmount(rates, cls) {
+        const groups = new Map();
+        rates.forEach(r => groups.set(r.rate, (groups.get(r.rate) || []).concat(r.name)));
+        return `<ul class="srb-hist-byrate ${cls}">${[...groups].sort((a, b) => b[0] - a[0]).map(([rate, names]) =>
+            `<li><b>${money(rate)}</b><span>${names.map(esc).join(' · ')}</span></li>`).join('')}</ul>`;
+    }
     function historyHtml(data) {
         if (data.error) return `<p class="srb-setup-error">Chưa tải được lịch sử: ${esc(data.error)}</p>`;
         if (!data.result) return '<p class="srb-muted">Đang tải lịch sử tăng lương…</p>';
@@ -436,9 +443,9 @@
         const others = h.others.map(d => `<li><b>${esc(d.label)}</b> · ${vnDate(d.date)}${d.groupName ? ' · ' + esc(d.groupName) : ''}${
             d.kind === 'approved' && d.newRate ? ' · lên ' + money(d.newRate) + (d.targetMonth ? ' từ ' + esc(vnMonth(d.targetMonth).toLowerCase()) : '') : ''}${
             d.nextReviewDate ? ' · xét lại ' + vnDate(d.nextReviewDate) : ''}${d.reason ? '<br><small>' + esc(d.reason) + '</small>' : ''}</li>`).join('');
-        return `<p class="srb-hist-current"><b>Đang áp dụng:</b> ${h.current.map(r => esc(r.name) + ' ' + money(r.rate)).join(' · ')}</p>
+        return `<div class="srb-hist-current"><b>Đang áp dụng</b>${ratesByAmount(h.current, '')}</div>
             ${h.changes.length ? `<ol class="srb-hist">${changes}</ol>` : '<p class="srb-muted">Chưa đổi đơn giá lần nào trong khoảng có dữ liệu.</p>'}
-            <p class="srb-hist-start">Đơn giá cũ nhất có dữ liệu (${esc(vnMonth(h.firstMonth).toLowerCase())}): ${h.start.map(r => esc(r.name) + ' ' + money(r.rate)).join(' · ')}</p>
+            <div class="srb-hist-start">Đơn giá cũ nhất có dữ liệu (${esc(vnMonth(h.firstMonth).toLowerCase())}):${ratesByAmount(h.start, 'srb-hist-byrate-muted')}</div>
             ${others ? `<h3 class="srb-hist-h">Quyết định khác trên trang này</h3><ul class="srb-hist-others">${others}</ul>` : ''}`;
     }
     function noteDialogHtml() {

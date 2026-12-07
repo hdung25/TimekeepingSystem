@@ -141,6 +141,7 @@
 .srb-hist-when{font-weight:700;font-size:.84rem;color:#065f46}
 .srb-hist-rates{list-style:none;margin:.2rem 0 0;padding:0}.srb-hist-rates li{display:flex;justify-content:space-between;gap:1rem;font-size:.82rem;padding:.12rem 0}
 .srb-hist-item small{display:block;font-size:.74rem;color:#64748b;margin-top:.2rem}
+.srb-hist-byrate{list-style:none;margin:.35rem 0 0;padding:0}.srb-hist-byrate li{display:grid;grid-template-columns:6.5rem 1fr;gap:.6rem;padding:.2rem 0;border-top:1px dashed #a7f3d0}.srb-hist-byrate li:first-child{border-top:0}.srb-hist-byrate b{color:#065f46;white-space:nowrap}.srb-hist-byrate-muted li{border-top-color:#e2e8f0}.srb-hist-byrate-muted b{color:#475569}
 .srb-hist-start{font-size:.76rem;color:#64748b;line-height:1.5}
 .srb-hist-others{margin:0;padding-left:1.1rem;font-size:.8rem;line-height:1.55}.srb-hist-others small{color:#64748b}
 @media(max-width:560px){.srb-note-body{padding:1rem}.srb-hist-rates li{flex-direction:column;gap:0}}

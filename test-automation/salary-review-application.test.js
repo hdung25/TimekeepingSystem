@@ -275,4 +275,20 @@ rejects({catalog: [...catalog.filter(s => s.id !== 'm1'), {id: 'm1', name: 'Toá
     assert.ok(preview.followers.some(f => f.name === 'Toán 1+Toán 2' && f.beforeRate === 32000 && f.afterRate === 36000 && f.combined));
 }
 
+// Owner 07/12 (Trang Anh): lớp ghép "E2+e7" 64k whose parts have no price
+// of their own. Raising E2/E7 on the board lifts it; "E2+e7 + E9" follows E9.
+{
+    const enCatalog = [...catalog, {id: 'e2', name: 'E2', parentId: 'school'}, {id: 'e7', name: 'E7', parentId: 'school'}, {id: 'e9', name: 'E9', parentId: 'school'}];
+    const history = {'2026-11': {giao_vien: {class_rates: {'E2+e7': 64000, 'E9': 66000, 'E2+e7 + E9': 66000}}}};
+    const preview = Application.buildPreview(fixture({history, catalog: enCatalog, targetMonth: '2026-12', currentMonth: '2026-11',
+        group: {id: 'g', subjectIds: ['e2', 'e7']}, selectedSubjectIds: ['e2', 'e7'], newRate: 66000}));
+    assert.equal(preview.mergedRates['E2+e7'], 66000, 'unpriced-parts combined class follows the raise');
+    assert.equal(preview.mergedRates['E2+e7 + E9'], 66000);
+    assert.equal(preview.mergedRates['E9'], 66000);
+    assert.ok(preview.followers.some(f => f.name === 'E2+e7' && f.beforeRate === 64000 && f.afterRate === 66000 && f.combined));
+    const lower = Application.buildPreview(fixture({history, catalog: enCatalog, targetMonth: '2026-12', currentMonth: '2026-11',
+        group: {id: 'g', subjectIds: ['e2', 'e7']}, selectedSubjectIds: ['e2'], newRate: 60000}));
+    assert.equal(lower.mergedRates['E2+e7'], 64000, 'a lower part price never lowers the combined rate');
+}
+
 console.log('salary-review-application.test.js: preserved rates, future periods, lifecycle locks, source completeness and key parity passed');

@@ -135,14 +135,17 @@ assert.equal(inferred.find(g => g.id === 'math:level1').evidence.find(e => e.sub
 assert.equal(inferred.find(g => g.id === 'math:level3').suggestedRate, 60000, 'Outside-ladder exact override is preserved');
 const talk = inferred.find(g => g.id === 'talk');
 assert.equal(talk.evidence.find(e => e.subjectId === 'talk1').source, 'legacy_salary_settings');
-assert.equal(talk.evidence.find(e => e.subjectId === 'pre1').status, 'ambiguous_name');
-assert.equal(talk.evidence.find(e => e.subjectId === 'pre1').rate, null);
+// Payroll pays 'Pre I1' to the subject whose payroll name is exactly that (owner 07/12).
+assert.equal(talk.evidence.find(e => e.subjectId === 'pre1').status, 'observed');
+assert.equal(talk.evidence.find(e => e.subjectId === 'pre1').rate, 48000);
 assert.equal(talk.evidence.find(e => e.subjectId === 'pre2').rate, 46000, 'Exact ID is still trustworthy when normalized name is ambiguous');
 const middle = inferred.find(g => g.id === 'math:level2');
 assert.equal(middle.specialEvidence.length, 2);
 assert.equal(middle.suggestedRate, 50000, 'Only independently configured group rate is suggested, never a combined/crowded price');
 const noFallback = Policy.inferGroups({ id: 'a', salary_config: { roles: [{ id: 'unknown', name: 'Default legacy', rate: 99000 }] } }, subjects, salaryDocs, { today: '2026-09-19', rateResolver: RatePolicy });
-assert.equal(noFallback.find(g => g.id === 'math:level2').suggestedRate, null);
+// Owner 07/12: with no own price anywhere, the lớp ghép price is shown on its parts (labelled), else the class is never reviewed.
+assert.equal(noFallback.find(g => g.id === 'math:level2').suggestedRate, 66667);
+assert.equal(noFallback.find(g => g.id === 'math:level2').evidence.find(e => e.subjectId === 'm9').combinedFrom, 'Toán 6 + Toán 9');
 assert.equal(JSON.stringify({ subjects, salaryDocs, person }), before, 'Inference is side-effect-free');
 
 const single = [{ id: 'x', name: 'X' }];
@@ -202,6 +205,24 @@ assert.equal(waiting.state, 'upcoming');
 assert.equal(waiting.dueDate, '2027-01-01');
 assert.equal(Policy.evaluate(scheduled, completeStats, settings, '2026-10-01').visibleThisMonth, false);
 assert.equal(Policy.evaluate(scheduled, completeStats, settings, '2027-01-01').state, 'due', 'New cycle begins from the actual approved effective date');
+
+// Owner 07/12 (Trang Anh): "Pre-i1" belongs to PRE-I1 (not the duplicate
+// "Pre I1"), and a lớp ghép whose parts have no own price shows on its parts.
+{
+    const en = [{ id: 'en', name: 'Tiếng anh', isGroup: true }, { id: 'p1', name: 'Pre I1', parentId: 'en' }, { id: 'p2', name: 'PRE-I1', parentId: 'en' },
+        { id: 'e2', name: 'E2', parentId: 'en' }, { id: 'e7', name: 'E7', parentId: 'en' }, { id: 'e9', name: 'E9', parentId: 'en' }];
+    const docs = [{ id: '2026-11_t', giao_vien: { class_rates: { 'Pre-i1': 64000, 'E2+e7': 64000, 'E9': 66000, 'E2+e7 + E9': 66000 } } }];
+    const ev = Policy.inferGroups({ id: 't' }, en, docs, { today: '2026-12-07' }).flatMap(g => g.evidence);
+    const of = id => ev.find(row => row.subjectId === id);
+    assert.equal(of('p2').rate, 64000, 'exact payroll name wins over the accent/punctuation-free key');
+    assert.equal(of('p1').rate, null);
+    assert.equal(of('e2').rate, 64000); assert.equal(of('e7').rate, 64000);
+    assert.equal(of('e2').combinedFrom, 'E2+e7'); assert.equal(of('e2').status, 'observed', '"E2+e7 + E9" has priced E9: not used for E2');
+    assert.equal(of('e9').rate, 66000); assert.equal(of('e9').combinedFrom, '');
+    const priced = Policy.inferGroups({ id: 't' }, en, [{ id: '2026-11_t', giao_vien: { class_rates: { 'E2': 50000, 'E2+e7': 64000 } } }], { today: '2026-12-07' }).flatMap(g => g.evidence);
+    assert.equal(priced.find(row => row.subjectId === 'e2').rate, 50000, 'a part with its own price keeps it');
+    assert.equal(priced.find(row => row.subjectId === 'e7').rate, null, 'combined price is not spread when a part is priced');
+}
 
 function own(value, property) { return Object.prototype.hasOwnProperty.call(value, property); }
 console.log('salary-review-policy.test.js: all assertions passed');

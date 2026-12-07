@@ -210,6 +210,10 @@
         const matchRow = row => {
             if (row.subjectId && byId.has(row.subjectId)) return { id: row.subjectId };
             if (byId.has(row.name)) return { id: row.name };
+            // Owner 07/12: "Pre-i1" is the payroll key of PRE-I1, but key() also
+            // matches "Pre I1" — an exact payroll-name match decides first.
+            const exact = [...byId].filter(([, s]) => rateName(s.name) === rateName(row.name)).map(([id]) => id);
+            if (exact.length === 1) return { id: exact[0] };
             const alias = options.aliases && own(options.aliases, row.name) && text(options.aliases[row.name]);
             if (alias && byId.has(alias)) return { id: alias };
             const matches = names.get(key(row.name)) || [];
@@ -254,6 +258,17 @@
                 mapped.set(id, rows);
             }
         });
+        // After every own-price source (monthly, legacy, personnel, group policy):
+        // lớp ghép whose parts have no price of their own (Trang Anh "E2+e7"
+        // 64k, never E2/E7 alone) used to be invisible on the board, so no raise
+        // ever reached it. Its price stands in for the parts; approving them
+        // lifts the combined rate (SalaryReviewApplication combined follow).
+        specialRows.filter(row => row.reason === 'combined_class').forEach(row => {
+            const parts = row.name.split('+').map(text).filter(Boolean);
+            if (row.subjectIds.length !== parts.length || new Set(row.subjectIds).size !== parts.length) return;
+            if (row.subjectIds.some(id => (mapped.get(id) || []).some(item => !item.combinedFrom))) return;
+            row.subjectIds.forEach(id => mapped.set(id, (mapped.get(id) || []).concat({ ...row, subjectIds: undefined, reason: undefined, subjectId: id, combinedFrom: row.name })));
+        });
         return groups.map(group => {
             const evidence = group.subjects.map(subject => {
                 const id = text(subject.id);
@@ -265,6 +280,7 @@
                 const contradictions = selected ? contemporaneous.filter(row => row.rate !== selected.rate) : [];
                 return {
                     subjectId: id, name: text(subject.name), rate: selected ? selected.rate : null,
+                    combinedFrom: selected && selected.combinedFrom ? selected.combinedFrom : '',
                     month: selected ? selected.month : '', source: selected ? selected.source : '',
                     observations, contradictions, ambiguous: !selected && ambiguousIds.has(id),
                     status: selected ? selected.rate === null ? 'invalid_rate' : contradictions.length ? 'conflict' : 'observed' : ambiguousIds.has(id) ? 'ambiguous_name' : 'missing'

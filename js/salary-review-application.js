@@ -236,9 +236,12 @@
             const parts = name.split('+').map(part => payrollName(part.trim())).filter(Boolean);
             if (parts.length < 2 || !parts.some(part => changedBefore.has(part))) return;
             const rateAt = (part, before) => Number(before && changedBefore.has(part) ? changedBefore.get(part) : mergedRates[part]) || 0;
-            const oldMax = Math.max(...parts.map(part => rateAt(part, true)));
-            const newMax = Math.max(...parts.map(part => rateAt(part, false)));
             const beforeRate = Number(mergedRates[name]);
+            // No part had a price of its own: the combined rate was the price
+            // the board showed for them, so it is the old highest component.
+            const pricedMax = Math.max(...parts.map(part => rateAt(part, true)));
+            const oldMax = pricedMax > 0 ? pricedMax : beforeRate;
+            const newMax = Math.max(...parts.map(part => rateAt(part, false)));
             if (!(oldMax > 0) || newMax <= oldMax || beforeRate !== oldMax) return;
             const base = parts.find(part => rateAt(part, false) === newMax);
             followers.push({ name, base, beforeRate, afterRate: newMax, beforeSource: origins[name] || 'unchanged', combined: true });

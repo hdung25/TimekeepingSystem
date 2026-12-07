@@ -562,6 +562,9 @@ async function main() {
     const histText = await page.$eval('#srb-hist-body', e => e.innerText);
     assert.match(histText, /Đang áp dụng/, histText);
     assert.match(histText, /Từ tháng/, histText);
+    // Owner 07/12: Đang áp dụng gom theo số tiền — mỗi mức 1 dòng, không lặp giá sau từng môn.
+    const byRate = await page.$$eval('#srb-hist-body .srb-hist-current .srb-hist-byrate li', lis => lis.map(li => li.querySelector('b').textContent));
+    assert.ok(byRate.length >= 1 && new Set(byRate).size === byRate.length, JSON.stringify(byRate));
     await shot('notes-dialog');
     await page.$eval('[data-note="stamp"]', el => el.click());
     await page.type('#srb-note-text', 'hứa tháng sau lên 52k');

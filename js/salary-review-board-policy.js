@@ -92,7 +92,8 @@
                 const subjectRows = group.subjectIds.map(id => {
                     const row = evidence.find(item => item.subjectId === id);
                     const subject = (subjects || []).find(item => item.id === id);
-                    return { id, name: text(row?.name || subject?.name || id), rate: row ? row.rate : null };
+                    const name = text(row?.name || subject?.name || id);
+                    return { id, name: row?.combinedFrom ? name + ' (lớp ghép ' + row.combinedFrom + ')' : name, rate: row ? row.rate : null };
                 });
                 const row = {
                     ...base, key: staffId + '|' + group.id, group: clone(group), saved: !!saved, confirmed,
