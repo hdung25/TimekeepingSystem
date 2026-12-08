@@ -305,30 +305,29 @@ async function resolveActor(authType, authId) {
     });
 }
 
-exports.auditScheduleChanges = onDocumentWrittenWithAuthContext({ document: 'schedules/{dateId}', retry: false }, async event => {
-    const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
-    const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
-    const summary = ScheduleAudit.summarizeScheduleChange(before, after);
+// Nhật ký giữ ~13 tháng rồi Firestore TTL tự xoá (trường expireAt) — dữ liệu cũ không phình mãi.
+const CHANGE_LOG_RETENTION_DAYS = 400;
+
+async function writeChangeLog(event, { scope, dateId, branch, dateKey, summary, before, after, claimedBy }) {
     if (!summary.meaningful) return;
-    const dateId = String(event.params.dateId || '');
-    const [branch, dateKey] = dateId.includes('__') ? dateId.split('__') : ['cs1', dateId];
     const authType = String(event.authType || 'unknown');
     const authId = String(event.authId || '');
     const actor = await resolveActor(authType, authId).catch(error => {
-        logger.warn('auditScheduleChanges actor lookup failed', { authId, error: error.message });
+        logger.warn('change log actor lookup failed', { authId, error: error.message });
         return { userId: '', name: '', roles: [] };
     });
-    const claimedBy = String((after && after._updatedBy) || '');
+    const at = event.time ? new Date(event.time) : new Date();
     await db.collection('schedule_change_log').doc(`${dateId}__${event.id}`).set({
-        dateId, branch, dateKey,
-        at: event.time ? new Date(event.time) : FieldValue.serverTimestamp(),
+        scope, dateId, branch, dateKey,
+        at,
         loggedAt: FieldValue.serverTimestamp(),
+        expireAt: new Date(at.getTime() + CHANGE_LOG_RETENTION_DAYS * 86400000),
         kind: summary.kind,
         authType, authUid: authId,
         actorUserId: actor.userId, actorName: actor.name, actorRoles: actor.roles,
-        claimedBy,
-        // Trường _updatedBy do máy tự khai khác người Firebase xác thực → đánh dấu để soi.
-        claimMismatch: !!(claimedBy && actor.userId && claimedBy !== actor.userId),
+        claimedBy: String(claimedBy || ''),
+        // Người máy tự khai khác người Firebase xác thực → đánh dấu để soi.
+        claimMismatch: !!(claimedBy && actor.userId && String(claimedBy) !== actor.userId),
         revisionBefore: before && Number.isInteger(before._revision) ? before._revision : null,
         revisionAfter: after && Number.isInteger(after._revision) ? after._revision : null,
         lines: summary.lines,
@@ -340,4 +339,40 @@ exports.auditScheduleChanges = onDocumentWrittenWithAuthContext({ document: 'sch
         rowCountAfter: summary.rowCountAfter,
         schemaVersion: 1
     });
+}
+const snapshotData = snapshot => (snapshot && snapshot.exists ? snapshot.data() : null);
+
+exports.auditScheduleChanges = onDocumentWrittenWithAuthContext({ document: 'schedules/{dateId}', retry: false }, async event => {
+    const before = snapshotData(event.data && event.data.before);
+    const after = snapshotData(event.data && event.data.after);
+    const dateId = String(event.params.dateId || '');
+    const [branch, dateKey] = dateId.includes('__') ? dateId.split('__') : ['cs1', dateId];
+    await writeChangeLog(event, { scope: 'teaching', dateId, branch, dateKey, before, after,
+        summary: ScheduleAudit.summarizeScheduleChange(before, after), claimedBy: after && after._updatedBy });
+});
+
+// v295: lịch tiếp tân + văn phòng (tài liệu theo tuần cs__thứ2) — dateId "reception:cs1__2026-12-07".
+for (const [name, collection, scope] of [['auditReceptionSchedules', 'receptionist_schedules', 'reception'], ['auditOfficeSchedules', 'office_schedules', 'office']]) {
+    exports[name] = onDocumentWrittenWithAuthContext({ document: `${collection}/{weekId}`, retry: false }, async event => {
+        const before = snapshotData(event.data && event.data.before);
+        const after = snapshotData(event.data && event.data.after);
+        const weekId = String(event.params.weekId || '');
+        const [branch, dateKey] = weekId.includes('__') ? weekId.split('__') : ['cs1', weekId];
+        await writeChangeLog(event, { scope, dateId: `${scope}:${weekId}`, branch, dateKey, before, after,
+            summary: ScheduleAudit.summarizeRosterChange(before, after, dateKey), claimedBy: after && after._updatedBy });
+    });
+}
+
+// v295: Ngày nghỉ lễ + cài đặt hệ thống (GPS/IP/ca tiếp tân…). Chỉ đúng tài liệu settings/system
+// (không theo dõi schedule_manifest_* để khỏi tốn lượt chạy).
+exports.auditSystemSettings = onDocumentWrittenWithAuthContext({ document: 'settings/system', retry: false }, async event => {
+    const before = snapshotData(event.data && event.data.before);
+    const after = snapshotData(event.data && event.data.after);
+    // Ngày sửa theo giờ Việt Nam (máy chủ chạy UTC).
+    const at = new Date((event.time ? new Date(event.time) : new Date()).getTime() + 7 * 3600000);
+    const dateKey = at.toISOString().slice(0, 10);
+    const claimed = after && after.centerClosuresUpdatedBy && (!before || JSON.stringify(before.centerClosuresUpdatedBy) !== JSON.stringify(after.centerClosuresUpdatedBy))
+        ? after.centerClosuresUpdatedBy.id : '';
+    await writeChangeLog(event, { scope: 'settings', dateId: 'settings:system', branch: '', dateKey, before, after,
+        summary: ScheduleAudit.summarizeSettingsChange(before, after), claimedBy: claimed });
 });

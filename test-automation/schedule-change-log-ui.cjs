@@ -42,11 +42,14 @@ const shots = process.env.SHOTS || '';
                     const docs = [
                         { id: 'a', data: { dateId: 'cs1__2026-12-15', dateKey: '2026-12-15', at: at('2026-12-08T10:38:02+07:00'), kind: 'update', authType: 'service_account', authUid: '', lines: ['Tối 2 · Thêm Kèm 1:1 tại nhà 19:45–21:00 · Phùng Thị Thanh Thảo'], rowsJson: JSON.stringify({ before: {}, after: { k: { lop: 'Kèm 1:1 tại nhà', start: '19:45', end: '21:00', gvList: [{ name: 'Phùng Thị Thanh Thảo' }] } } }) } },
                         { id: 'b', data: { dateId: 'cs1__2026-12-14', dateKey: '2026-12-14', at: at('2026-12-08T07:58:49+07:00'), kind: 'update', authType: 'app_user', authUid: 'u1', actorUserId: 'nv_giau', actorName: 'Nguyễn Thị Ngọc Giàu', actorRoles: ['assistant'], claimedBy: 'nv_giau', lines: ['Thêm Tối 2 · Kèm 1:1 tại nhà 19:45–21:00 · Nguyễn Phan Thanh Nhàn'] } },
+                        { id: 'r', data: { scope: 'reception', dateId: 'reception:cs1__2026-12-14', dateKey: '2026-12-14', at: at('2026-12-17T09:00:00+07:00'), kind: 'update', authType: 'app_user', actorName: 'Văn Thị Ngọc Thuý', actorRoles: ['senior_assistant'], lines: ['T2 14/12 · Chiều: bỏ Lê Thu Ngân 14:00–18:00', 'T6 18/12 · Chiều: thêm Vy 14:00–18:00'], changes: [{ type: 'remove', section: 'afternoon', day: 'mon' }, { type: 'add', section: 'afternoon', day: 'fri' }], rowsJson: '{}' } },
+                        { id: 's', data: { scope: 'settings', dateId: 'settings:system', dateKey: '2026-12-10', at: at('2026-12-10T08:00:00+07:00'), kind: 'update', authType: 'app_user', actorName: 'Chủ', actorRoles: ['admin'], lines: ['Ngày nghỉ 02/12/2026: nghỉ cả ngày', 'Cài đặt gpsCS1Radius: 100 → 500'], changes: [{ type: 'add', date: '2026-12-02' }, { type: 'setting', key: 'gpsCS1Radius' }] } },
                         { id: 'c', data: { dateId: 'cs1__2026-12-16', dateKey: '2026-12-16', at: at('2026-12-17T09:00:00+07:00'), kind: 'delete', authType: 'app_user', authUid: 'u2', actorUserId: 'nv_x', actorName: 'Người Khác', actorRoles: ['assistant'], claimedBy: 'nv_giau', claimMismatch: true, lines: ['XOÁ lịch riêng của ngày', 'Đã có 2 lớp: E4 18:00, E5 18:00'] } }
                     ];
                     window.db = { collection: name => ({ where: (field, op, values) => ({ get: async () => {
                         queries.push([name, field, op, values]);
-                        return { docs: docs.filter(doc => values.includes(doc.data.dateId)).map(doc => ({ id: doc.id, data: () => doc.data })) };
+                        const wanted = op === 'in' ? values : [values];
+                        return { docs: docs.filter(doc => wanted.includes(doc.data.dateId)).map(doc => ({ id: doc.id, data: () => doc.data })) };
                     } }) }) };
                     window.UIService = { toast: (text, type) => toasts.push([type, text]) };
                 }, role);
@@ -85,10 +88,32 @@ const shots = process.env.SHOTS || '';
                 assert.equal(await page.$$eval('.cl-entry', els => els.length), 1);
                 await page.select('[data-cl-day]', '2026-12-18');
                 assert.match(await page.$eval('[data-cl-list]', el => el.innerText), /Chưa có thay đổi/);
+                // Lịch tiếp tân tuần đang xem: ô lọc ngày ẩn, cờ "ngày đã qua" chỉ cho T2 14/12.
+                await page.select('[data-cl-scope]', 'reception');
+                await page.waitForFunction(() => /Thuý/.test(document.querySelector('[data-cl-list]').innerText));
+                assert.equal(await page.$eval('[data-cl-day]', el => el.hidden), true);
+                const reception = await page.$eval('[data-cl-list]', el => el.innerText);
+                assert.match(reception, /Sửa Lịch tiếp tân tuần 14\/12/);
+                assert.match(reception, /ngày ĐÃ QUA \(T2 14\/12\)/);
+                assert.doesNotMatch(reception, /T6 18\/12\)/);
+                assert.match(reception, /Đã lưu bản trước khi sửa/);
+                assert.deepEqual((await page.evaluate(() => window.queries)).at(-1).slice(1), ['dateId', '==', 'reception:cs1__2026-12-14']);
+                if (shots) await page.screenshot({ path: path.join(shots, `change-log-${viewport.width}-reception.png`), fullPage: false });
+                await page.select('[data-cl-scope]', 'office');
+                await page.waitForFunction(() => /Chưa có thay đổi/.test(document.querySelector('[data-cl-list]').innerText));
+                await page.select('[data-cl-scope]', 'settings');
+                await page.waitForFunction(() => /Ngày nghỉ 02\/12/.test(document.querySelector('[data-cl-list]').innerText));
+                const settings = await page.$eval('[data-cl-list]', el => el.innerText);
+                assert.match(settings, /Đổi ngày nghỉ của ngày ĐÃ QUA \(T4 02\/12\)/);
+                assert.match(settings, /Đổi cài đặt hệ thống/);
+                assert.deepEqual((await page.evaluate(() => window.queries)).at(-1).slice(1), ['dateId', '==', 'settings:system']);
+                await page.select('[data-cl-scope]', 'teaching');
+                await page.waitForFunction(() => document.querySelectorAll('.cl-entry').length === 3);
+                assert.equal(await page.$eval('[data-cl-day]', el => el.hidden), false);
                 await page.keyboard.press('Escape');
                 assert.equal(await page.$('.ch-backdrop'), null);
                 assert.deepEqual(errors, []);
-                console.log(`PASS change log ${viewport.width}px: owner-only, newest first, flags, filters`);
+                console.log(`PASS change log ${viewport.width}px: owner-only, newest first, flags, filters, reception/office/settings scopes`);
                 await page.close();
             }
         }

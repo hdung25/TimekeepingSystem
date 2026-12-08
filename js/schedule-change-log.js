@@ -7,6 +7,14 @@
     const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
     const ROLE_LABELS = { admin: 'Admin', senior_assistant: 'Trợ lý cấp cao', assistant: 'Trợ lý', receptionist_assistant: 'Tiếp tân' };
     const KIND_LABELS = { create: 'Tạo lịch riêng', update: 'Sửa', delete: 'Xoá lịch riêng' };
+    const ROSTER_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    // Phạm vi xem: lịch dạy (theo ngày), lịch tiếp tân / văn phòng (theo tuần), ngày nghỉ & cài đặt.
+    const SCOPES = {
+        teaching: { label: 'Lịch dạy (tuần đang xem)' },
+        reception: { label: 'Lịch tiếp tân (tuần đang xem)', title: 'Lịch tiếp tân' },
+        office: { label: 'Lịch văn phòng (tuần đang xem)', title: 'Lịch văn phòng' },
+        settings: { label: 'Ngày nghỉ lễ & cài đặt (13 tháng)', title: 'Ngày nghỉ / cài đặt' }
+    };
     const pad = value => String(value).padStart(2, '0');
     const dateKeyOf = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     const parseKey = key => { const [y, m, d] = String(key || '').split('-').map(Number); return new Date(y, m - 1, d); };
@@ -36,10 +44,30 @@
         else actor = entry.claimedBy ? `Không xác định (máy khai: ${entry.claimedBy})` : 'Không xác định';
         const flags = [];
         if (entry.claimMismatch) flags.push(`Máy khai người sửa là "${entry.claimedBy}" nhưng tài khoản thật là ${actor}`);
-        if (entry.kind === 'delete') flags.push('Xoá cả ngày — dữ liệu cũ vẫn lưu trong nhật ký');
-        const past = entry.dateKey && entry.at && dateKeyOf(entry.at) > entry.dateKey;
-        if (past) flags.push('Sửa lịch của ngày ĐÃ QUA (ảnh hưởng chấm công/lương)');
-        return { actor, actorRoles: actorRoles.join(', '), flags, kind: KIND_LABELS[entry.kind] || entry.kind };
+        if (entry.kind === 'delete' && (entry.scope || 'teaching') === 'teaching') flags.push('Xoá cả ngày — dữ liệu cũ vẫn lưu trong nhật ký');
+        const scope = entry.scope || 'teaching';
+        const editedOn = entry.at ? dateKeyOf(entry.at) : '';
+        let kind;
+        if (scope === 'teaching') {
+            if (entry.dateKey && editedOn && editedOn > entry.dateKey) flags.push('Sửa lịch của ngày ĐÃ QUA (ảnh hưởng chấm công/lương)');
+            kind = `${KIND_LABELS[entry.kind] || entry.kind} lịch ${dayLabel(entry.dateKey)}`;
+        } else if (scope === 'settings') {
+            const pastDays = (entry.changes || []).map(change => change && change.date).filter(date => date && editedOn && date < editedOn);
+            if (pastDays.length) flags.push(`Đổi ngày nghỉ của ngày ĐÃ QUA (${pastDays.map(dayLabel).join(', ')}) — ảnh hưởng công/lương`);
+            if ((entry.changes || []).some(change => change && change.type === 'setting')) flags.push('Đổi cài đặt hệ thống (GPS / IP / ca…)');
+            kind = SCOPES.settings.title;
+        } else {
+            const affected = (entry.changes || []).map(change => {
+                const index = ROSTER_DAYS.indexOf(change && change.day);
+                if (index < 0 || !entry.dateKey) return '';
+                const date = parseKey(entry.dateKey); date.setDate(date.getDate() + index);
+                return dateKeyOf(date);
+            }).filter(date => date && editedOn && date < editedOn);
+            if (affected.length) flags.push(`Sửa lịch của ngày ĐÃ QUA (${[...new Set(affected)].map(dayLabel).join(', ')}) — ảnh hưởng chấm công/lương`);
+            if (entry.kind === 'delete') flags.push('Xoá cả lịch tuần — bản cũ vẫn lưu trong nhật ký');
+            kind = `${entry.kind === 'delete' ? 'Xoá' : 'Sửa'} ${(SCOPES[scope] || {}).title || scope} tuần ${dayLabel(entry.dateKey).slice(3)}`;
+        }
+        return { actor, actorRoles: actorRoles.join(', '), flags, kind };
     }
 
     function weekIds(branch, monday) {
@@ -49,9 +77,13 @@
         });
     }
 
-    async function loadWeek(branch, monday) {
-        const ids = weekIds(branch, monday);
-        const snapshot = await global.db.collection('schedule_change_log').where('dateId', 'in', ids).get({ source: 'server' });
+    // Mỗi phạm vi đúng MỘT truy vấn bằng (không cần chỉ mục ghép, đọc đúng số dòng cần xem).
+    async function loadEntries(scope, branch, monday) {
+        const collection = global.db.collection('schedule_change_log');
+        const query = scope === 'teaching' ? collection.where('dateId', 'in', weekIds(branch, monday))
+            : (scope === 'settings' ? collection.where('dateId', '==', 'settings:system')
+                : collection.where('dateId', '==', `${scope}:${branch}__${monday}`));
+        const snapshot = await query.get({ source: 'server' });
         return snapshot.docs.map(doc => {
             const data = doc.data() || {};
             return { id: doc.id, ...data, at: toDate(data.at) || toDate(data.loggedAt) };
@@ -59,6 +91,7 @@
     }
 
     function rowsDetail(entry) {
+        if ((entry.scope || 'teaching') !== 'teaching') return entry.rowsJson ? '<p class="cl-saved">Đã lưu bản trước khi sửa (khôi phục được nếu cần).</p>' : '';
         let parsed = null;
         try { parsed = JSON.parse(entry.rowsJson || ''); } catch (_) { parsed = null; }
         if (!parsed) return '';
@@ -73,7 +106,7 @@
         const info = describeEntry(entry);
         return `<article class="cl-entry${info.flags.length ? ' has-flag' : ''}" data-actor="${escapeHtml(info.actor)}" data-date="${escapeHtml(entry.dateKey || '')}">
             <header><b>${escapeHtml(timeText(entry.at))}</b> · <span class="cl-actor">${escapeHtml(info.actor)}</span>${info.actorRoles ? ` <small>(${escapeHtml(info.actorRoles)})</small>` : ''}
-                <span class="cl-day">${escapeHtml(info.kind)} lịch ${escapeHtml(dayLabel(entry.dateKey))}</span></header>
+                <span class="cl-day">${escapeHtml(info.kind)}</span></header>
             ${info.flags.map(flag => `<p class="cl-flag">⚠ ${escapeHtml(flag)}</p>`).join('')}
             <ul>${(entry.lines || []).map(line => `<li>${escapeHtml(line)}</li>`).join('')}${entry.truncated ? '<li>…</li>' : ''}</ul>
             ${rowsDetail(entry)}
@@ -98,6 +131,7 @@
             .cl-rows { margin-top: 6px; font-size: 0.8rem; }
             .cl-rows summary { cursor: pointer; color: #475569; font-weight: 700; }
             .cl-rows li { display: grid; gap: 2px; margin: 4px 0; }
+            .cl-saved { margin: 6px 0 0; font-size: 0.78rem; color: #64748B; }
             .cl-empty { padding: 14px; border-radius: 12px; background: #F8FAFC; color: #64748B; text-align: center; font-size: 0.86rem; }
         `;
         document.head.appendChild(style);
@@ -134,13 +168,14 @@
                 </header>
                 <div class="ch-body">
                     <div class="cl-filters">
+                        <select data-cl-scope aria-label="Loại lịch">${Object.entries(SCOPES).map(([key, item]) => `<option value="${key}">${escapeHtml(item.label)}</option>`).join('')}</select>
                         <select data-cl-day aria-label="Lọc theo ngày"><option value="">Cả tuần</option>${weekIds(branch, monday).map(id => id.split('__')[1]).map(key => `<option value="${key}">${escapeHtml(dayLabel(key))}</option>`).join('')}</select>
                         <select data-cl-actor aria-label="Lọc theo người sửa"><option value="">Mọi người</option></select>
                     </div>
                     <div class="cl-list" data-cl-list><p class="cl-empty">Đang tải…</p></div>
                 </div>
             </section>`;
-        const state = { root, entries: [] };
+        const state = { root, entries: [], loadToken: 0 };
         state.keyHandler = event => { if (event.key === 'Escape') close(); };
         openState = state;
         document.body.appendChild(root);
@@ -149,26 +184,40 @@
         const list = root.querySelector('[data-cl-list]');
         const daySelect = root.querySelector('[data-cl-day]');
         const actorSelect = root.querySelector('[data-cl-actor]');
+        const scopeSelect = root.querySelector('[data-cl-scope]');
         const render = () => {
             const day = daySelect.value;
             const actor = actorSelect.value;
             const shown = state.entries.filter(entry => (!day || entry.dateKey === day) && (!actor || describeEntry(entry).actor === actor));
             list.innerHTML = shown.length ? shown.map(entryHtml).join('')
-                : '<p class="cl-empty">Chưa có thay đổi nào được ghi cho lựa chọn này. (Nhật ký bắt đầu từ bản v294.)</p>';
+                : `<p class="cl-empty">Chưa có thay đổi nào được ghi cho lựa chọn này. (Nhật ký lịch dạy có từ 08/12/2026${scopeSelect.value === 'teaching' ? '' : ', loại này từ bản v295'}.)</p>`;
         };
         root.addEventListener('click', event => { if (event.target === root || event.target.closest('[data-cl-close]')) close(); });
         daySelect.addEventListener('change', render);
         actorSelect.addEventListener('change', render);
-        try {
-            state.entries = await loadWeek(branch, monday);
-            if (openState !== state) return;
-            const actors = [...new Set(state.entries.map(entry => describeEntry(entry).actor))].sort();
-            actorSelect.insertAdjacentHTML('beforeend', actors.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join(''));
-            render();
-        } catch (error) {
-            console.warn('[ScheduleChangeLog]', error);
-            list.innerHTML = `<p class="cl-empty">Chưa tải được nhật ký: ${escapeHtml(error && error.message || error)}</p>`;
-        }
+        const load = async () => {
+            const token = ++state.loadToken;
+            const scope = scopeSelect.value;
+            daySelect.value = '';
+            daySelect.hidden = scope !== 'teaching';
+            actorSelect.value = '';
+            actorSelect.querySelectorAll('option:not([value=""])').forEach(option => option.remove());
+            list.innerHTML = '<p class="cl-empty">Đang tải…</p>';
+            try {
+                const entries = await loadEntries(scope, branch, monday);
+                if (openState !== state || token !== state.loadToken) return;
+                state.entries = entries;
+                const actors = [...new Set(entries.map(entry => describeEntry(entry).actor))].sort();
+                actorSelect.insertAdjacentHTML('beforeend', actors.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join(''));
+                render();
+            } catch (error) {
+                if (token !== state.loadToken) return;
+                console.warn('[ScheduleChangeLog]', error);
+                list.innerHTML = `<p class="cl-empty">Chưa tải được nhật ký: ${escapeHtml(error && error.message || error)}</p>`;
+            }
+        };
+        scopeSelect.addEventListener('change', load);
+        await load();
         root.querySelector('[data-cl-close]').focus();
     }
 
@@ -182,6 +231,6 @@
         else syncButton();
     }
 
-    global.ScheduleChangeLog = { open, close, _test: { describeEntry, weekIds } };
+    global.ScheduleChangeLog = { open, close, _test: { describeEntry, weekIds, loadEntries } };
     global.openScheduleChangeLog = open;
 })(typeof window !== 'undefined' ? window : globalThis);

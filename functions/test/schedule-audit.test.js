@@ -64,4 +64,58 @@ const row = (shiftId, lop, start, end, phong, teacher, extra = {}) => ({ shiftId
     const legacy = { lop: 'Vẽ', start: '08:30', end: '10:00', phong: 'P1', gv: 'Hiền', gvId: 'h' };
     assert.equal(summarizeScheduleChange({ morning1: [legacy] }, { morning1: [{ ...legacy, gv: 'Hoa', gvId: 'o' }] }).lines[0], 'Sáng 1 · Vẽ 08:30: GV Hiền → Hoa');
 }
+{
+    // v295 lịch tiếp tân / văn phòng (tuần bắt đầu T2 07/12/2026).
+    const { summarizeRosterChange } = require('../schedule-audit.js');
+    const p = (id, name, start, end, extra = {}) => ({ id, name, customStart: start, customEnd: end, color: '#fff', ...extra });
+    const before = {
+        afternoon: { mon: [p('thuy', 'Thuý', '14:00', '18:00'), p('nguyet', 'Nguyệt', '14:00', '18:00')], wed: [p('ngan', 'Ngân', '14:00', '18:00')] },
+        morning: { sun: [p('phuong', 'Phương', '07:00', '11:30', { isFixedShift: true })] },
+        _shiftConfig: { evening: { start: '17:30', end: '21:30' } }, _notes: { mon: 'a' }, _revision: 3, _updatedBy: 'thuy'
+    };
+    const after = {
+        afternoon: { mon: [p('thuy', 'Thuý', '14:00', '18:00'), p('nguyet', 'Nguyệt', '14:00', '21:30')], wed: [], thu: [p('vy', 'Vy', '14:00', '18:00')] },
+        morning: { sun: [p('phuong', 'Phương', '07:00', '11:30')] },
+        _shiftConfig: { evening: { start: '17:00', end: '21:30' } }, _notes: { mon: 'b' }, _revision: 4, _updatedBy: 'thuy'
+    };
+    const s = summarizeRosterChange(before, after, '2026-12-07');
+    assert.equal(s.lines.length, 6, s.lines.join('\n'));
+    assert.ok(s.lines.includes('CN 13/12 · Sáng: Phương bỏ cố định'), s.lines.join('\n'));
+    assert.ok(s.lines.includes('T2 07/12 · Chiều: Nguyệt giờ 14:00–18:00 → 14:00–21:30'), s.lines.join('\n'));
+    assert.ok(s.lines.includes('T5 10/12 · Chiều: thêm Vy 14:00–18:00'), s.lines.join('\n'));
+    assert.ok(s.lines.includes('T4 09/12 · Chiều: bỏ Ngân 14:00–18:00'), s.lines.join('\n'));
+    assert.ok(s.lines.includes('Đổi ghi chú lịch'));
+    assert.ok(s.lines.includes('Khung giờ ca Tối: 17:30–21:30 → 17:00–21:30'));
+    assert.ok(s.lines.indexOf('CN 13/12 · Sáng: Phương bỏ cố định') < s.lines.indexOf('T2 07/12 · Chiều: Nguyệt giờ 14:00–18:00 → 14:00–21:30'), 'Sáng before Chiều');
+    assert.equal(JSON.parse(s.rowsJson).before.afternoon.wed[0].name, 'Ngân', 'previous week kept for recovery');
+    assert.equal(summarizeRosterChange(before, { ...before, _revision: 9, _updatedAt: 'x' }, '2026-12-07').meaningful, false);
+    const deleted = summarizeRosterChange(before, null, '2026-12-07');
+    assert.equal(deleted.kind, 'delete');
+    assert.equal(deleted.lines[0], 'XOÁ cả lịch tuần');
+    assert.ok(deleted.lines.includes('T2 07/12 · Chiều: bỏ Thuý 14:00–18:00'));
+}
+{
+    // v295 Ngày nghỉ lễ + cài đặt hệ thống.
+    const { summarizeSettingsChange } = require('../schedule-audit.js');
+    const ALL = ['morning1', 'morning2', 'afternoon1', 'afternoon2', 'evening1', 'evening2'];
+    const before = { centerClosures: { '2026-09-02': ALL, '2026-11-18': ['evening1', 'evening2'], '2026-11-20': ['morning1'] }, centerHolidayNames: { '2026-09-02': 'Quốc khánh' }, gpsCS1Radius: 100, allowedIP: '1.2.3.4' };
+    const after = {
+        centerClosures: { '2026-09-02': ALL, '2026-11-20': ['morning1', 'morning2'], '2026-12-24': ALL },
+        centerHolidayNames: { '2026-09-02': 'Quốc khánh', '2026-12-24': 'Noel' }, gpsCS1Radius: 500, allowedIP: '1.2.3.4',
+        centerClosuresUpdatedAt: 'x', centerClosuresUpdatedBy: { id: 'admin', name: 'A' }
+    };
+    const s = summarizeSettingsChange(before, after);
+    assert.deepEqual(s.lines, [
+        'Ngày nghỉ 18/11/2026: MỞ LẠI (trước nghỉ Tối 1, Tối 2)',
+        'Ngày nghỉ 20/11/2026: Sáng 1 → Sáng 1, Sáng 2',
+        'Ngày nghỉ 24/12/2026 (Noel): nghỉ cả ngày',
+        'Cài đặt gpsCS1Radius: 100 → 500'
+    ]);
+    assert.deepEqual(JSON.parse(s.rowsJson).before.centerClosures['2026-11-18'], ['evening1', 'evening2']);
+    assert.equal(summarizeSettingsChange(before, { ...before, centerClosuresUpdatedAt: 'y' }).meaningful, false, 'timestamps alone are not logged');
+    // Khoá cũ 'all' / cả buổi + mở lại bằng mảng rỗng (schedule.js ghi centerClosures.date = []).
+    const legacy = summarizeSettingsChange({ centerClosures: { '2026-09-02': ['all'], '2026-12-01': ['evening'] } }, { centerClosures: { '2026-09-02': ['all'], '2026-12-01': [] } });
+    assert.deepEqual(legacy.lines, ['Ngày nghỉ 01/12/2026: MỞ LẠI (trước nghỉ cả buổi Tối)']);
+    assert.equal(summarizeSettingsChange(null, { centerClosures: { '2026-12-25': ['all', 'morning1'] } }).lines[0], 'Ngày nghỉ 25/12/2026: nghỉ cả ngày');
+}
 console.log('schedule-audit.test.js: all assertions passed');

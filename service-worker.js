@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v294-change-log-20261208';
+const APP_RELEASE = 'tdt-chamcong-v295-audit-all-20261208';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -85,7 +85,7 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/center-holidays.js?v=20261207-holidays-v288',
     '/js/schedule-inheritance.js?v=20260929-inherit-v1',
     '/js/schedule-carryover.js?v=20261208-week-sync-v293',
-    '/js/schedule-change-log.js?v=20261208-change-log-v294',
+    '/js/schedule-change-log.js?v=20261208-change-log-v295',
     '/js/schedule-teacher-finder.js?v=20261001-finder-v1',
     '/js/schedule-sheet.js?v=20261113-sheet-order-v1',
     '/js/staff-notes.js?v=20261003-owner-v3',

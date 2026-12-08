@@ -37,5 +37,40 @@ const { getFirestore } = require(path.join(__dirname, '..', 'functions', 'node_m
     assert.match(entries[2].lines[0], /XOÁ lịch riêng/);
     assert.ok(JSON.parse(entries[2].rowsJson).before.k, 'deleted rows kept for recovery');
     console.log('auditScheduleChanges trigger: create/update/delete logged, metadata-only skipped; authType =', entries[1].authType);
+
+    // v295 Lịch tiếp tân (tuần) + Ngày nghỉ lễ (settings/system).
+    const waitLog = async (dateId, count, ready = () => true) => {
+        for (let i = 0; i < 60; i += 1) {
+            const snap = await db.collection('schedule_change_log').where('dateId', '==', dateId).get();
+            const list = snap.docs.map(doc => doc.data()).sort((a, b) => a.at.toMillis() - b.at.toMillis());
+            if (list.length >= count && ready(list)) return list;
+            await new Promise(r => setTimeout(r, 500));
+        }
+        throw new Error(`timed out waiting for ${count} entries of ${dateId}`);
+    };
+    const person = (id, name) => ({ id, name, customStart: '14:00', customEnd: '18:00' });
+    const week = db.collection('receptionist_schedules').doc('cs1__2026-12-14');
+    await week.set({ afternoon: { mon: [person('ngan', 'Ngân')] }, _revision: 1, _updatedBy: 'thuy' });
+    await waitLog('reception:cs1__2026-12-14', 1);
+    await week.set({ afternoon: { mon: [], fri: [person('vy', 'Vy')] }, _revision: 2, _updatedBy: 'thuy' });
+    const reception = await waitLog('reception:cs1__2026-12-14', 2);
+    assert.equal(reception[1].scope, 'reception');
+    assert.equal(reception[1].branch, 'cs1');
+    assert.equal(reception[1].dateKey, '2026-12-14');
+    assert.deepEqual(reception[1].lines, ['T2 14/12 · Chiều: bỏ Ngân 14:00–18:00', 'T6 18/12 · Chiều: thêm Vy 14:00–18:00']);
+    assert.ok(reception[1].expireAt && reception[1].expireAt.toMillis() > Date.now() + 300 * 86400000, 'TTL ~400 days');
+
+    const settings = db.collection('settings').doc('system');
+    await settings.set({ centerClosures: {}, gpsCS1Radius: 100 });
+    await new Promise(r => setTimeout(r, 2000));
+    await settings.set({ centerClosures: { '2026-12-24': ['morning1'] }, centerHolidayNames: { '2026-12-24': 'Noel' }, gpsCS1Radius: 100,
+        centerClosuresUpdatedBy: { id: 'admin1', name: 'Chủ' } }, { merge: true });
+    const holiday = await waitLog('settings:system', 1, list => list.some(entry => entry.claimedBy === 'admin1'));
+    const last = holiday.find(entry => entry.claimedBy === 'admin1');
+    assert.match(last.dateKey, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(last.scope, 'settings');
+    assert.deepEqual(last.lines, ['Ngày nghỉ 24/12/2026 (Noel): nghỉ Sáng 1']);
+    assert.equal(last.claimedBy, 'admin1');
+    console.log('v295 triggers: reception week + holiday changes logged');
     process.exit(0);
 })().catch(error => { console.error(error); process.exit(1); });

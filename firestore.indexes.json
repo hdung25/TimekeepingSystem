@@ -18,5 +18,14 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "schedule_change_log", "fieldPath": "expireAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "rowsJson", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "lines", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "changes", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "at", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "loggedAt", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "actorRoles", "indexes": [] },
+    { "collectionGroup": "schedule_change_log", "fieldPath": "claimedBy", "indexes": [] }
+  ]
 }
