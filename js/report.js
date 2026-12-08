@@ -4510,6 +4510,9 @@ async function saveSalarySettings() {
         };
         const rateValue = parseEvaluationRate(amountInp?.dataset.rate);
         if (activeFilter !== 'tiep-tan' && rateValue !== null) entry.rate = rateValue;
+        // Ô "Các tháng sau" chỉ có trong popup Tính lương: lưu ở đây giữ nguyên dấu tích đã có.
+        const loadedCarry = normalizeEvaluationEntries(window.currentLoadedSalarySettings?.evaluation).find(e => Number(e.id) === criteriaIndex)?.carry;
+        if (activeFilter !== 'tiep-tan' && typeof loadedCarry === 'boolean') entry.carry = loadedCarry;
         evaluationData.push(entry);
     });
 
@@ -4574,6 +4577,7 @@ async function saveSalarySettings() {
         }
         window.currentMonthlySalarySettingsAll[roleKey] = { ...loadedSettings, ...settingsObj };
         window.currentLoadedSalarySettings = window.currentMonthlySalarySettingsAll[roleKey];
+        inheritedEvaluationCarryCache.clear();
         
         // Proactively update user context class rates if needed
         if (window.currentUserContext && window.currentUserContext.salary_config) {
@@ -4739,6 +4743,78 @@ async function applyInheritedPositionAllowance(staffId, monthStr, monthlyAll) {
     window.inheritedPositionAllowanceInfo = { scope, month: source.month, amount: source.amount };
 }
 
+// Thưởng/phạt cố định hằng tháng (owner 08/12: "bé Vy dạy song ngữ thêm phí, cố
+// định qua các tháng nhưng mỗi bạn không giống"). Dòng đánh giá giáo viên tích
+// "Các tháng sau" (carry: true) được điền sẵn cho tháng sau chưa nhập dòng đó.
+// Chỉ điền trong bộ nhớ như trợ cấp chức vụ; tháng nào bỏ tích (carry: false)
+// thì từ tháng đó dừng. Tháng đã tính / đã gửi phiếu giáo viên không bị đổi.
+const EVAL_CARRY_EXCLUDED_IDS = [0, 9];
+const inheritedEvaluationCarryCache = new Map();
+function evaluationEntryBlank(entry) {
+    if (!entry) return true;
+    return parseEvaluationRate(entry.rate) === null && !(Number(entry.amount) || 0);
+}
+function evaluationCarryDecided(entry) {
+    return entry.carry === true || entry.carry === false || !evaluationEntryBlank(entry);
+}
+function loadEvaluationCarrySources(staffId, monthStr) {
+    const cacheKey = `${staffId}__${monthStr}`;
+    if (!inheritedEvaluationCarryCache.has(cacheKey)) {
+        const lookup = (async () => {
+            const sources = {}, decided = new Set(EVAL_CARRY_EXCLUDED_IDS);
+            for (let back = 1; back <= CLASS_RATE_INHERIT_LOOKBACK_MONTHS; back++) {
+                const month = shiftPayrollMonthKey(monthStr, -back);
+                const doc = await DBService.getMonthlySalarySettings(staffId, month) || {};
+                const role = doc.giao_vien || doc['giao-vien'];
+                if (!role || typeof role !== 'object') continue;
+                normalizeEvaluationEntries(role.evaluation).forEach(entry => {
+                    const id = Number(entry?.id);
+                    if (!Number.isInteger(id) || decided.has(id) || entry.automatic) return;
+                    // Dòng trống chưa từng tích/bỏ tích: nhìn tiếp tháng trước nữa.
+                    if (!evaluationCarryDecided(entry)) return;
+                    decided.add(id);
+                    if (entry.carry === true && !evaluationEntryBlank(entry)) sources[id] = { month, entry: { ...entry } };
+                });
+            }
+            return sources;
+        })();
+        inheritedEvaluationCarryCache.set(cacheKey, lookup);
+        lookup.catch(() => inheritedEvaluationCarryCache.delete(cacheKey));
+    }
+    return inheritedEvaluationCarryCache.get(cacheKey);
+}
+async function applyInheritedEvaluationCarry(staffId, monthStr, monthlyAll) {
+    if (!staffId || staffId === 'all' || !monthlyAll) return;
+    if (!getReportViewerRoles().some(role => role === 'admin' || role === 'senior_assistant')) return;
+    const settings = monthlyAll.giao_vien || monthlyAll['giao-vien'];
+    if (!settings || typeof settings !== 'object') return;
+    const published = monthlyAll.published;
+    if (published && typeof published === 'object' && Object.keys(published).length) {
+        const lifecycle = DBService.getPayslipLifecycleState?.(published);
+        if (!lifecycle || lifecycle.has_gv || lifecycle.locked_gv || published.details_gv != null) return;
+    }
+    let sources;
+    try { sources = await loadEvaluationCarrySources(staffId, monthStr); }
+    catch (error) { console.warn('[Evaluation] Không đọc được thưởng/phạt cố định tháng trước:', error); return; }
+    const ids = Object.keys(sources || {}).map(Number);
+    if (!ids.length) return;
+    const evaluation = normalizeEvaluationEntries(settings.evaluation).map(item => ({ ...item }));
+    let changed = false;
+    ids.forEach(id => {
+        const own = evaluation.find(item => Number(item.id) === id);
+        if (own && (own.automatic || evaluationCarryDecided(own))) return;
+        const { month, entry } = sources[id];
+        const rate = parseEvaluationRate(entry.rate);
+        const note = String(own?.note || '').trim() || String(entry.note || '').replace(EVAL_RATE_NOTE_PATTERN, '').trim();
+        const filled = { ...(own || {}), id, note, carry: true, carryFrom: month,
+            amount: rate === null ? Number(entry.amount) || 0 : 0, manual: rate === null ? true : own?.manual === true };
+        if (rate !== null) filled.rate = rate; else delete filled.rate;
+        if (own) Object.assign(own, filled); else evaluation.push(filled);
+        changed = true;
+    });
+    if (changed) settings.evaluation = evaluation;
+}
+
 // Combined classes ("Toán 1 + Toán 7") follow their highest component unless a
 // rate was saved for this month. Applied to the shared monthly map so the main
 // page, the popup and the payslip all use the same price.
@@ -4854,6 +4930,7 @@ async function loadSalarySettings(isCurrent = null) {
         
         await applyInheritedClassRates(staffId, monthStr, window.currentMonthlySalarySettingsAll);
         await applyInheritedPositionAllowance(staffId, monthStr, window.currentMonthlySalarySettingsAll);
+        await applyInheritedEvaluationCarry(staffId, monthStr, window.currentMonthlySalarySettingsAll);
         applyCombinedClassRates(staffId, monthStr, window.currentMonthlySalarySettingsAll);
         if (!canCommit()) return;
 
@@ -8262,6 +8339,7 @@ async function populateModalCurrentTab() {
     window.currentMonthlySalarySettingsAll = monthlySettingsAll;
     await applyInheritedClassRates(staffId, monthStr, monthlySettingsAll);
     await applyInheritedPositionAllowance(staffId, monthStr, monthlySettingsAll);
+    await applyInheritedEvaluationCarry(staffId, monthStr, monthlySettingsAll);
     applyCombinedClassRates(staffId, monthStr, monthlySettingsAll);
     
     const activeRoleKey = window.modalActiveRole === 'tiep-tan' ? 'tiep_tan' : 'giao_vien';
@@ -8738,11 +8816,21 @@ async function populateModalCurrentTab() {
                         oninput="onModalEvalRateInput(this)" onblur="this.value = this.value.trim() === '' ? '' : formatNumberWithCommas(parseEvaluationRate(this.value) ?? '')">
                 </td>`;
             const amountLocked = lockedMeetingRow || rateValue !== null;
+            const carryAllowed = !isRecep && !autoRateText && !saved.automatic && !EVAL_CARRY_EXCLUDED_IDS.includes(criteriaIndex);
+            const carryFrom = saved.carry === true && saved.carryFrom ? ` <span style="color:#6B7280;font-weight:500;">(theo tháng ${Number(String(saved.carryFrom).slice(5))}/${String(saved.carryFrom).slice(0, 4)})</span>` : '';
+            const carryBox = carryAllowed ? `
+                    <label class="modal-eval-carry-label" title="Tích: tháng sau tự điền sẵn đúng mức này (đơn giá hoặc số tiền + ghi chú). Bỏ tích khi nhân viên không còn khoản này."
+                        style="display:flex;align-items:center;gap:4px;margin-top:3px;font-size:0.72rem;font-weight:600;color:${saved.carry === true ? '#047857' : '#6B7280'};cursor:pointer;user-select:none;">
+                        <input type="checkbox" class="modal-eval-carry" data-index="${criteriaIndex}" data-was-carry="${saved.carry === true}" ${saved.carry === true ? 'checked' : ''}
+                            style="width:14px;height:14px;accent-color:#047857;cursor:pointer;"
+                            onchange="this.parentElement.style.color = this.checked ? '#047857' : '#6B7280'">
+                        ↻ Các tháng sau${carryFrom}
+                    </label>` : '';
             const row = document.createElement('tr');
             row.style.borderBottom = '1px solid #E5E7EB';
             row.innerHTML = `
                 <td style="padding: 0.5rem; font-weight: 500; color: #374151;">
-                    ${item.label}. ${item.tooltip}
+                    ${item.label}. ${item.tooltip}${carryBox}
                 </td>
                 ${rateCell}
                 <td style="padding: 0.25rem 0.5rem; text-align: right;">
@@ -9141,6 +9229,9 @@ async function saveSalarySettingsFromModal() {
             const hours = getTeacherPayrollHours();
             Object.assign(entry, { rate: rateValue, amount: Math.round(rateValue * hours) || 0, note: evaluationRateNote(noteInp.value, rateValue, hours) });
         }
+        const carryInp = document.querySelector(`.modal-eval-carry[data-index="${index}"]`);
+        if (carryInp?.checked) entry.carry = true;
+        else if (carryInp?.dataset.wasCarry === 'true') entry.carry = false;
         evaluationData.push(entry);
     });
     if (window.modalActiveRole !== 'tiep-tan') syncMeetingEvaluationRow(evaluationData, window.modalMeetingPayrollSummary);
@@ -9232,6 +9323,7 @@ async function saveSalarySettingsFromModal() {
         // Tháng sau phải thấy đúng đơn giá vừa lưu, không dùng kết quả kế thừa cũ.
         inheritedClassRateCache.clear();
         inheritedAllowanceCache.clear();
+        inheritedEvaluationCarryCache.clear();
         closeClassRateModal();
         await renderMonthReport(currentDate, true);
         // The modal save is role-scoped.  Do not let the post-save report
