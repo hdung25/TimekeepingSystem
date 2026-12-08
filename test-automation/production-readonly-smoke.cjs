@@ -17,7 +17,7 @@ const scheduleVersion = '20260927-holidays-v1';
 const attendanceVersion = '20260923-fast-login-v2';
 const timekeepingVersion = '20261003-chain-v1';
 const payrollVersion = '20260912-payroll-recall-v1';
-const pinnedLucide = 'https://unpkg.com/lucide@1.45.0/dist/umd/lucide.min.js';
+const pinnedLucide = 'js/lucide-lite.js?v=20261208-lucide-lite-v296';
 const adminOverrideVersion = '20260910-admin-override-default-v1';
 const assets = ['js/main.js', 'js/timekeeping.js', 'js/admin-payroll-override-ui.js', 'js/db-service.js', 'js/meeting-attendance-policy.js', 'js/report.js', 'js/payroll-review.js', 'js/schedule.js',
     'js/pdf-export.js', 'js/salary-bulk-export.js', 'js/receptionist-schedule.js', 'service-worker.js',

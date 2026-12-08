@@ -26,7 +26,8 @@ for (const [name, source] of [
 
 assert.match(nhanVien, /<script\s+async\s+src=['"]https:\/\/cdn\.jsdelivr\.net\/npm\/chart\.js@4\.4\.1\/dist\/chart\.umd\.min\.js['"]><\/script>/,
     'Chart.js must not block the personal dashboard bootstrap');
-const pinnedLucide = 'https:\\/\\/unpkg\\.com\\/lucide@1\\.45\\.0\\/dist\\/umd\\/lucide\\.min\\.js';
+// v296: icon tự lưu cùng origin (js/lucide-lite.js) thay cho unpkg — vẫn phải tải async.
+const pinnedLucide = 'js\\/lucide-lite\\.js\\?v=20261208-lucide-lite-v296';
 assert.match(nhanVien, new RegExp(`<script\\s+async\\s+src=["']${pinnedLucide}["']><\\/script>`),
     'Lucide must not block the personal dashboard bootstrap');
 assert.match(chamCong, new RegExp(`<script\\s+async\\s+src=["']${pinnedLucide}["']><\\/script>`),
@@ -75,7 +76,7 @@ assert.match(timekeeping, /getStaffAttendanceErrorMessage\(e\)/,
 assert.doesNotMatch(timekeeping, /<p style="color:red">Lỗi tải trạng thái<\/p>/,
     'Attendance load failures must offer a recovery action, not a dead-end error');
 
-assert.match(worker, /tdt-chamcong-v295-audit-all-20261208/);
+assert.match(worker, /tdt-chamcong-v296-lucide-lite-20261208/);
 assert.match(worker, /startup-recovery\.js\?v=20260929-owner-round-v1/,
     'The watchdog must be part of the atomic PWA install manifest');
 assert.doesNotMatch(recovery, /DBService|firestore|attendance_logs|salary_settings|localStorage|sessionStorage|fetch\(/,
