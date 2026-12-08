@@ -12,7 +12,7 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentWrittenWithAuthContext } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { setGlobalOptions, logger } = require('firebase-functions/v2');
 const TeacherShiftState = require('./shared/teacher-shift-state.js');
@@ -20,6 +20,7 @@ const R = require('./reminders.js');
 const AC = require('./auto-checkout.js');
 const PayslipScheduleCore = require('./shared/payslip-schedule-core.js');
 const PayslipLifecycle = require('./shared/payslip-lifecycle.js');
+const ScheduleAudit = require('./schedule-audit.js');
 
 initializeApp();
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB' });
@@ -282,4 +283,61 @@ exports.publishScheduledPayslips = onSchedule({ schedule: '*/5 * * * *', timeZon
         logger
     });
     if (reports.length) logger.info('[publishScheduledPayslips]', JSON.stringify(reports));
+});
+
+// Nhật ký sửa lịch (v294): mọi lần ghi/xoá schedules/{cs__ngày} — từ app, script hay bất kỳ
+// đâu — được ghi lại với danh tính do Firebase xác thực (event.authId), kèm "người khai"
+// (_updatedBy do máy gửi) để phát hiện khai sai. Máy người dùng không ghi/sửa/xoá được nhật ký
+// (firestore.rules); chỉ chủ (admin) đọc. Mã tài liệu = eventId → chạy lại không nhân đôi.
+async function resolveActor(authType, authId) {
+    if (authType !== 'app_user' || !authId) return { userId: '', name: '', roles: [] };
+    return warm(`actor:${authId}`, 30 * 60 * 1000, async () => {
+        const roleSnap = await db.collection('user_roles').doc(String(authId)).get();
+        const role = roleSnap.exists ? roleSnap.data() || {} : {};
+        const userId = String(role.userId || '');
+        let name = '';
+        if (userId) {
+            const userSnap = await db.collection('users').doc(userId).get();
+            name = userSnap.exists ? String((userSnap.data() || {}).name || '') : '';
+        }
+        const roles = [...new Set([role.role, ...(Array.isArray(role.roles) ? role.roles : [])].filter(Boolean).map(String))];
+        return { userId, name: name || String(role.username || ''), roles };
+    });
+}
+
+exports.auditScheduleChanges = onDocumentWrittenWithAuthContext({ document: 'schedules/{dateId}', retry: false }, async event => {
+    const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+    const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+    const summary = ScheduleAudit.summarizeScheduleChange(before, after);
+    if (!summary.meaningful) return;
+    const dateId = String(event.params.dateId || '');
+    const [branch, dateKey] = dateId.includes('__') ? dateId.split('__') : ['cs1', dateId];
+    const authType = String(event.authType || 'unknown');
+    const authId = String(event.authId || '');
+    const actor = await resolveActor(authType, authId).catch(error => {
+        logger.warn('auditScheduleChanges actor lookup failed', { authId, error: error.message });
+        return { userId: '', name: '', roles: [] };
+    });
+    const claimedBy = String((after && after._updatedBy) || '');
+    await db.collection('schedule_change_log').doc(`${dateId}__${event.id}`).set({
+        dateId, branch, dateKey,
+        at: event.time ? new Date(event.time) : FieldValue.serverTimestamp(),
+        loggedAt: FieldValue.serverTimestamp(),
+        kind: summary.kind,
+        authType, authUid: authId,
+        actorUserId: actor.userId, actorName: actor.name, actorRoles: actor.roles,
+        claimedBy,
+        // Trường _updatedBy do máy tự khai khác người Firebase xác thực → đánh dấu để soi.
+        claimMismatch: !!(claimedBy && actor.userId && claimedBy !== actor.userId),
+        revisionBefore: before && Number.isInteger(before._revision) ? before._revision : null,
+        revisionAfter: after && Number.isInteger(after._revision) ? after._revision : null,
+        lines: summary.lines,
+        truncated: summary.truncated,
+        changeCount: summary.changeCount,
+        changes: summary.changes,
+        rowsJson: summary.rowsJson,
+        rowCountBefore: summary.rowCountBefore,
+        rowCountAfter: summary.rowCountAfter,
+        schemaVersion: 1
+    });
 });

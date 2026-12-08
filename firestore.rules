@@ -1009,6 +1009,14 @@ service cloud.firestore {
       allow create, update, delete: if isAuthenticated() && isScheduleManager();
     }
 
+    // Nhật ký sửa lịch (v294): chỉ hàm máy chủ auditScheduleChanges ghi (Admin SDK, bỏ qua
+    // rules), với danh tính người ghi do Firebase xác thực. Không máy người dùng nào — kể cả
+    // người xếp lịch — được tạo, sửa hay xoá dòng nhật ký; chỉ chủ (admin) đọc.
+    match /schedule_change_log/{logId} {
+      allow read: if isAuthenticated() && isPrimaryAdmin();
+      allow create, update, delete: if false;
+    }
+
     // Self-service “Nhận lớp / Hủy nhận” is stored separately from the
     // manager-owned schedule document. Owners can only activate/cancel their
     // own immutable shift target; cancellation is an auditable tombstone.

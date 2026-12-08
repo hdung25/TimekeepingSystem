@@ -2663,6 +2663,17 @@
                         </svg>
                         <span class="btn-label">Tuần sau</span>
                     </button>
+                    <button id="btn-schedule-change-log" class="btn btn-secondary" type="button" onclick="openScheduleChangeLog()"
+                        title="Ai đã sửa lịch, lúc nào, sửa gì (chỉ Admin xem)"
+                        style="display:none;align-items:center;gap:0.4rem;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                            <path d="M3 3v5h5"></path>
+                            <path d="M12 7v5l3 2"></path>
+                        </svg>
+                        <span class="btn-label">Nhật ký sửa</span>
+                    </button>
                     <button class="btn btn-primary" onclick="saveScheduleManual()"
                         style="display:flex;align-items:center;gap:0.4rem;">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -2765,6 +2776,7 @@
     <script src="js/center-holidays.js?v=20261207-holidays-v288"></script>
     <script src="js/schedule-inheritance.js?v=20260929-inherit-v1"></script>
     <script src="js/schedule-carryover.js?v=20261208-week-sync-v293"></script>
+    <script src="js/schedule-change-log.js?v=20261208-change-log-v294"></script>
     <script src="js/schedule-teacher-finder.js?v=20261001-finder-v1"></script>
     <script src="js/schedule-sheet.js?v=20261113-sheet-order-v1"></script>
     <script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" }) }</script>
