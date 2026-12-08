@@ -376,3 +376,34 @@ exports.auditSystemSettings = onDocumentWrittenWithAuthContext({ document: 'sett
     await writeChangeLog(event, { scope: 'settings', dateId: 'settings:system', branch: '', dateKey, before, after,
         summary: ScheduleAudit.summarizeSettingsChange(before, after), claimedBy: claimed });
 });
+
+// Đổi tên đăng nhập (email <username>@tuduytre.com) của nhân viên. Dự án bật "Email
+// enumeration protection" nên SDK trình duyệt bị chặn updateEmail ("Please verify the new
+// email…"), còn email nội bộ thì không xác minh được. Chỉ Quản trị viên chính được gọi.
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { getAuth } = require('firebase-admin/auth');
+const LOGIN_DOMAIN = '@tuduytre.com';
+const LOGIN_NAME = /^[a-z0-9._-]{2,60}$/;
+exports.changeStaffLoginEmail = onCall(async request => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Cần đăng nhập.');
+    const roleSnap = await db.collection('user_roles').doc(request.auth.uid).get();
+    const role = roleSnap.exists ? roleSnap.data() : {};
+    const isAdmin = role.role === 'admin' || (Array.isArray(role.roles) && role.roles.includes('admin'));
+    if (!isAdmin) throw new HttpsError('permission-denied', 'Chỉ Quản trị viên được đổi tên đăng nhập.');
+    const from = String(request.data?.currentUsername || '').trim().toLowerCase();
+    const to = String(request.data?.newUsername || '').trim().toLowerCase();
+    if (!LOGIN_NAME.test(from) || !LOGIN_NAME.test(to)) throw new HttpsError('invalid-argument', 'Tên đăng nhập không hợp lệ.');
+    if (from === to) throw new HttpsError('invalid-argument', 'Tên đăng nhập không đổi.');
+    const auth = getAuth();
+    let target;
+    try { target = await auth.getUserByEmail(from + LOGIN_DOMAIN); }
+    catch (e) { throw new HttpsError('not-found', 'Không tìm thấy tài khoản đăng nhập ' + from + '.'); }
+    if (target.uid === request.auth.uid) throw new HttpsError('failed-precondition', 'Không đổi tên đăng nhập của chính tài khoản đang dùng.');
+    try { await auth.updateUser(target.uid, { email: to + LOGIN_DOMAIN }); }
+    catch (e) {
+        if (e.code === 'auth/email-already-exists') throw new HttpsError('already-exists', 'Tên đăng nhập ' + to + ' đã có tài khoản.');
+        throw new HttpsError('internal', 'Không đổi được tên đăng nhập: ' + (e.message || e.code));
+    }
+    logger.info('changeStaffLoginEmail', { by: request.auth.uid, uid: target.uid, from, to });
+    return { uid: target.uid, email: to + LOGIN_DOMAIN };
+});

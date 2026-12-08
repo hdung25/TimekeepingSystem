@@ -60,19 +60,21 @@ const AuthHelper = {
             await auth.signInWithEmailAndPassword(email, oldPasswordFromDB);
             const user = auth.currentUser;
             if (!user) throw new Error('Không tìm thấy phiên xác thực của nhân viên.');
-            let emailChanged = false;
+            let passwordChanged = false;
             try {
-                if (nextEmail !== email) {
-                    await user.updateEmail(nextEmail);
-                    emailChanged = true;
-                }
                 if (newPassword && newPassword !== oldPasswordFromDB) {
                     await user.updatePassword(newPassword);
+                    passwordChanged = true;
+                }
+                if (nextEmail !== email) {
+                    // Firebase chặn updateEmail từ trình duyệt (email enumeration protection),
+                    // nên đổi tên đăng nhập qua Cloud Function chạy quyền quản trị.
+                    await AuthHelper.changeLoginEmail(username, nextUsername);
                 }
             } catch (mutationError) {
-                if (emailChanged) {
-                    try { await user.updateEmail(email); }
-                    catch (rollbackError) { console.error('Auth email rollback failed:', rollbackError); }
+                if (passwordChanged) {
+                    try { await user.updatePassword(oldPasswordFromDB); }
+                    catch (rollbackError) { console.error('Auth password rollback failed:', rollbackError); }
                 }
                 throw mutationError;
             }
@@ -82,6 +84,19 @@ const AuthHelper = {
             throw e;
         } finally {
             try { await auth.signOut(); } catch (_) { /* best effort cleanup */ }
+        }
+    },
+
+    changeLoginEmail: async (currentUsername, newUsername) => {
+        if (typeof firebase.functions !== 'function') throw new Error('Thiếu thư viện Firebase Functions, hãy tải lại trang.');
+        try {
+            const call = firebase.app().functions('asia-southeast1').httpsCallable('changeStaffLoginEmail');
+            const result = await call({ currentUsername, newUsername });
+            return result.data;
+        } catch (e) {
+            const err = new Error(e.message || 'Không đổi được tên đăng nhập.');
+            err.code = e.code === 'functions/already-exists' ? 'auth/email-already-in-use' : e.code;
+            throw err;
         }
     },
 
