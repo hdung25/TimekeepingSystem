@@ -157,7 +157,9 @@
 
     // Ngày đích sau khi lấy lịch tuần trước: bố cục (lớp, giờ, phòng, GV chính, thứ tự) theo
     // tuần trước; lớp trùng giữ mã ca + việc riêng của ngày đích (tắt lớp, GV thay, vắng…).
-    function mergeDay(source, target, targetDateKey, newShiftId, sourceDateKey) {
+    // keepTargetOnly (tuỳ chọn, v293 "Tuần sau"): Set các khoá `${section}:${chỉ số dòng đích}` của
+    // lớp CHỈ có ở ngày đích cần giữ lại (gắn cuối ca) thay vì bỏ.
+    function mergeDay(source, target, targetDateKey, newShiftId, sourceDateKey, keepTargetOnly) {
         const state = shiftState();
         const merged = {};
         SECTION_KEYS.forEach(section => {
@@ -165,6 +167,10 @@
             const targetRows = rowsOf(target, section);
             if (!sourceRows.length && !Array.isArray(target?.[section]) && !Array.isArray(source?.[section])) return;
             const matches = matchRows(sourceRows, targetRows);
+            const matchedTargets = new Set(matches.filter(index => index >= 0));
+            const keptTargetRows = keepTargetOnly && keepTargetOnly.size
+                ? targetRows.filter((_row, index) => !matchedTargets.has(index) && keepTargetOnly.has(`${section}:${index}`)).map(clone)
+                : [];
             merged[section] = sourceRows.map((sourceRow, index) => {
                 const projected = state && typeof state.projectInheritedRoster === 'function'
                     ? state.projectInheritedRoster(clone(sourceRow), targetDateKey, sourceDateKey) : clone(sourceRow);
@@ -191,9 +197,27 @@
                 if (String(targetRow.note || '').trim()) row.note = targetRow.note;
                 if (Number(targetRow.soHS) > 0) row.soHS = targetRow.soHS;
                 return row;
-            });
+            }).concat(keptTargetRows);
         });
         return merged;
+    }
+
+    // Lớp CHỈ có ở ngày đích (không ghép được với lớp nào của ngày nguồn) — khoá `${section}:${index}`.
+    function targetOnlyRows(source, target) {
+        const result = [];
+        SECTION_KEYS.forEach(section => {
+            const targetRows = rowsOf(target, section);
+            const matched = new Set(matchRows(rowsOf(source, section), targetRows).filter(index => index >= 0));
+            targetRows.forEach((row, index) => {
+                if (matched.has(index)) return;
+                result.push({
+                    key: `${section}:${index}`, section, label: SECTION_LABELS[section],
+                    text: `${rowTitle(row)} · ${row.start || '?'}–${row.end || '?'}${row.phong ? ` · ${String(row.phong).trim()}` : ''}${teacherNames(row) ? ` · ${teacherNames(row)}` : ''}`,
+                    notes: perDayNotes(row)
+                });
+            });
+        });
+        return result;
     }
 
     // Dấu vân tay bố cục — để "Giữ lịch riêng" chỉ ẩn nhắc cho đúng phiên bản lịch tuần trước.
@@ -291,7 +315,7 @@
         return `shift_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     }
 
-    async function applyPair(pair) {
+    async function applyPair(pair, options = {}) {
         const today = todayKey();
         const targetDate = dateOfDoc(pair.targetId);
         if (!(targetDate > today)) throw new Error('Chỉ lấy lại lịch cho ngày sau hôm nay.');
@@ -306,11 +330,11 @@
             const source = sourceSnap.exists ? sourceSnap.data() || {} : null;
             if (!hasStructure(target) || !hasStructure(source) ||
                 sectionsJson(target) !== expectedTarget || sectionsJson(source) !== expectedSource) {
-                const error = new Error('Lịch vừa có người sửa. Đã tải lại — bấm lại nút vàng để xem khác biệt mới.');
+                const error = new Error(options.conflictMessage || 'Lịch vừa có người sửa. Đã tải lại — bấm lại nút vàng để xem khác biệt mới.');
                 error.code = 'schedule/carryover-conflict';
                 throw error;
             }
-            const merged = mergeDay(source, target, targetDate, newShiftId, dateOfDoc(pair.sourceId));
+            const merged = mergeDay(source, target, targetDate, newShiftId, dateOfDoc(pair.sourceId), options.keepTargetOnly);
             const { _inheritanceStop, ...rest } = target;
             const revision = Number.isInteger(target._revision) ? target._revision : 0;
             transaction.set(targetRef, {
@@ -535,6 +559,277 @@
         });
     }
 
-    global.ScheduleCarryover = { renderHint, invalidate, _test: { matchRows, diffDays, mergeDay, layoutFingerprint, findPairs, applyPair } };
+    // =====================================================================================
+    // "Tuần sau" (v293, thay nút "Sao Chép Tuần" đã bỏ ở v292).
+    // Sao chép cũ chụp cả tuần đích thành lịch riêng → sửa tuần này không còn sang tuần sau.
+    // Nút mới: nhìn 7 ngày của tuần đích so với tuần đang xem —
+    //   • ngày đang tự theo tuần này: không cần làm gì (sửa tuần này là tuần sau đổi theo);
+    //   • ngày lịch riêng bị lệch: tích để đồng bộ theo tuần này (giữ GV thay, tắt lớp, vắng,
+    //     ghi chú, số HS); lớp CHỈ có ở ngày đó mặc định GIỮ, muốn bỏ thì tự tích;
+    //   • mở nhanh tuần đó để xếp tiếp.
+    // =====================================================================================
+    const addDays = (dateKey, days) => { const date = parseKey(dateKey); date.setDate(date.getDate() + days); return dateKeyOf(date); };
+    const shortDate = dateKey => { const [, m, d] = String(dateKey).split('-'); return `${d}/${m}`; };
+    const weekLabel = mondayKey => `${shortDate(mondayKey)} – ${shortDate(addDays(mondayKey, 6))}`;
+
+    // Thuần (có test). lists: { '0'..'6': [docId đã sắp xếp] } của cơ sở; docs: { docId: data|null }.
+    function planWeekSync({ branch, viewedMonday, targetMonday, today, lists, docs }) {
+        const days = [];
+        for (let i = 0; i < 7; i += 1) {
+            const viewedKey = addDays(viewedMonday, i);
+            const targetKey = addDays(targetMonday, i);
+            const list = (lists[String(parseKey(targetKey).getDay())] || []).slice().sort();
+            const viewedId = `${branch}__${viewedKey}`;
+            const targetId = `${branch}__${targetKey}`;
+            const sourceId = list.filter(id => id <= viewedId).pop() || '';
+            const source = sourceId ? docs[sourceId] : null;
+            const effectiveId = list.filter(id => id <= targetId).pop() || '';
+            const base = { index: i, viewedKey, targetKey, targetId, sourceId };
+            if (targetKey <= today) { days.push({ ...base, status: 'past' }); continue; }
+            if (!hasStructure(source) || isStop(source)) { days.push({ ...base, status: 'empty' }); continue; }
+            if (effectiveId === sourceId) { days.push({ ...base, status: 'follows' }); continue; }
+            const effective = effectiveId ? docs[effectiveId] : null;
+            if (!hasStructure(effective) || isStop(effective)) { days.push({ ...base, status: 'stopped', viaId: effectiveId }); continue; }
+            const diff = diffDays(source, effective);
+            if (effectiveId !== targetId) {
+                // Ngày đích kế thừa một ngày lịch riêng nằm giữa (VD tuần kế tiếp) — đồng bộ ngày đó trước.
+                days.push({ ...base, status: diff.count ? 'via' : 'follows', viaId: effectiveId, diff });
+                continue;
+            }
+            const extras = targetOnlyRows(source, effective);
+            const otherChanges = diff.sections.reduce((sum, section) =>
+                sum + section.changes.filter(change => change.kind !== 'remove').length, 0);
+            days.push({
+                ...base, status: diff.count ? 'differs' : 'same', target: effective, source, diff, extras,
+                // Chỉ khác ở các lớp riêng của ngày đích → mặc định không cần làm gì.
+                defaultChecked: otherChanges > 0
+            });
+        }
+        return days;
+    }
+
+    async function loadWeekSync(branch, viewedMonday, targetMonday) {
+        const lists = {};
+        const docs = {};
+        for (let weekday = 0; weekday < 7; weekday += 1) lists[String(weekday)] = await manifestList(branch, String(weekday));
+        const wanted = new Set();
+        for (let i = 0; i < 7; i += 1) {
+            const viewedId = `${branch}__${addDays(viewedMonday, i)}`;
+            const targetId = `${branch}__${addDays(targetMonday, i)}`;
+            const list = lists[String(parseKey(addDays(targetMonday, i)).getDay())];
+            [list.filter(id => id <= viewedId).pop(), list.filter(id => id <= targetId).pop()].forEach(id => { if (id) wanted.add(id); });
+        }
+        await Promise.all([...wanted].map(async id => { docs[id] = await readDoc(`schedules/${id}`, { fresh: true }); }));
+        return { lists, docs };
+    }
+
+    let weekSyncState = null;
+    function closeWeekSync() {
+        if (!weekSyncState) return;
+        document.removeEventListener('keydown', weekSyncState.keyHandler);
+        weekSyncState.root.remove();
+        document.documentElement.classList.remove('ch-open');
+        const focus = weekSyncState.returnFocus;
+        weekSyncState = null;
+        if (focus && typeof focus.focus === 'function') focus.focus();
+    }
+
+    function injectWeekSyncStyles() {
+        injectStyles();
+        if (document.getElementById('sw-styles')) return;
+        const style = document.createElement('style');
+        style.id = 'sw-styles';
+        style.textContent = `
+            .sw-intro { margin: 0 0 12px; font-size: 0.86rem; line-height: 1.5; color: #334155; }
+            .sw-week { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; font-size: 0.86rem; font-weight: 700; color: #0F172A; }
+            .sw-week select { min-height: 40px; border-radius: 10px; border: 1px solid #CBD5E1; padding: 0 10px; font: inherit; font-weight: 600; }
+            .sw-days { display: grid; gap: 8px; margin: 0 0 14px; }
+            .sw-day { border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 12px; background: #fff; }
+            .sw-day.is-differs { border-color: #FCD34D; background: #FFFBEB; }
+            .sw-day.is-ok { background: #F0FDF4; border-color: #BBF7D0; }
+            .sw-day.is-muted { background: #F8FAFC; color: #64748B; }
+            .sw-day-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 0.88rem; }
+            .sw-day-head label { display: flex; gap: 8px; align-items: center; font-weight: 800; cursor: pointer; min-height: 32px; }
+            .sw-day-head input[type=checkbox] { width: 20px; height: 20px; }
+            .sw-day-name { font-weight: 800; min-width: 74px; }
+            .sw-day-status { flex: 1 1 200px; color: #475569; }
+            .sw-toggle { border: 0; background: none; color: #B45309; font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; padding: 4px 0; text-decoration: underline; }
+            .sw-detail { margin-top: 8px; display: grid; gap: 8px; }
+            .sw-detail[hidden] { display: none; }
+            .sw-extras { display: grid; gap: 4px; }
+            .sw-extras p { margin: 0; font-size: 0.8rem; color: #475569; }
+            .sw-extra { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-radius: 10px; background: #fff; border: 1px dashed #CBD5E1; font-size: 0.84rem; line-height: 1.4; cursor: pointer; }
+            .sw-extra input { margin-top: 2px; width: 18px; height: 18px; flex: none; }
+            .sw-actions { display: grid; gap: 8px; }
+            .sw-actions .sc-quiet { min-height: 46px; border-radius: 14px; font: inherit; font-weight: 700; cursor: pointer; }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function weekSyncDayHtml(day, branch) {
+        const name = escapeHtml(dayLabel(day.targetKey));
+        const viewed = escapeHtml(dayLabel(day.viewedKey));
+        if (day.status === 'past') return `<div class="sw-day is-muted"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">Đã qua / hôm nay — không đổi.</span></div></div>`;
+        if (day.status === 'empty') return `<div class="sw-day is-muted"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">${viewed} không có lịch nên không có gì để theo.</span></div></div>`;
+        if (day.status === 'follows') return `<div class="sw-day is-ok"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">✓ Tự theo lịch ${viewed} — sửa ${viewed} là ngày này đổi theo.</span></div></div>`;
+        if (day.status === 'same') return `<div class="sw-day is-ok"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">✓ Giống ${viewed}.</span></div></div>`;
+        if (day.status === 'stopped') return `<div class="sw-day is-muted"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">Đã dừng kế thừa (để trống) từ ${escapeHtml(dayLabel(dateOfDoc(day.viaId)))} — đổi ở nút "Kế thừa lịch".</span></div></div>`;
+        if (day.status === 'via') return `<div class="sw-day is-muted"><div class="sw-day-head"><span class="sw-day-name">${name}</span><span class="sw-day-status">Đang theo lịch riêng của ${escapeHtml(dayLabel(dateOfDoc(day.viaId)))} (khác ${viewed} ${day.diff.count} chỗ). Chọn tuần đó ở trên để đồng bộ trước.</span></div></div>`;
+        // differs
+        const changes = day.diff.sections.flatMap(section => section.changes
+            .filter(change => change.kind !== 'remove')
+            .map(change => `<li class="is-${change.kind}"><b>${escapeHtml(section.label)} · ${KIND_LABEL[change.kind]}:</b> ${escapeHtml(change.text.replace(/^(Thêm|Bỏ) /, ''))}</li>`));
+        const extras = day.extras.length ? `<div class="sw-extras"><p>Lớp chỉ có ở ${name} — <b>giữ nguyên</b>; tích nếu muốn bỏ:</p>${day.extras.map(extra => `
+            <label class="sw-extra"><input type="checkbox" data-sw-drop="${day.index}" value="${escapeHtml(extra.key)}">
+                <span><b>Bỏ</b> ${escapeHtml(extra.label)} · ${escapeHtml(extra.text)}${extra.notes.length ? ` <i>(${escapeHtml(extra.notes.join(', '))})</i>` : ''}</span></label>`).join('')}</div>` : '';
+        const warnings = day.diff.warnings.filter(text => !/không có ở lịch tuần trước nên sẽ bị bỏ/.test(text));
+        const warnHtml = warnings.length ? `<div class="sc-warn" style="margin:0"><b>Cần để ý:</b><ul>${warnings.map(text => `<li>${escapeHtml(text)}</li>`).join('')}</ul></div>` : '';
+        const otherCount = changes.length;
+        const summary = otherCount
+            ? `Lịch riêng, khác ${viewed} <b>${otherCount}</b> chỗ${day.extras.length ? ` + ${day.extras.length} lớp riêng` : ''}.`
+            : `Chỉ khác ở ${day.extras.length} lớp riêng của ngày này.`;
+        return `<div class="sw-day is-differs" data-sw-day="${day.index}"><div class="sw-day-head">
+                <label><input type="checkbox" data-sw-pick="${day.index}"${day.defaultChecked ? ' checked' : ''}><span class="sw-day-name">${name}</span></label>
+                <span class="sw-day-status">${summary}</span>
+                <button type="button" class="sw-toggle" data-sw-toggle="${day.index}" aria-expanded="false">Xem chi tiết</button></div>
+            <div class="sw-detail" data-sw-detail="${day.index}" hidden>
+                ${changes.length ? `<div class="sc-diff" style="margin:0"><ul>${changes.join('')}</ul></div>` : ''}
+                ${extras}${warnHtml}
+                <p class="sc-keep" style="margin:0">Giữ của ${name}: lớp đã tắt, GV thay thế, báo vắng, người nhận lớp, ghi chú, số HS.</p>
+            </div></div>`;
+    }
+
+    async function openWeekSync() {
+        if (weekSyncState) return;
+        if (!firestore()) return;
+        injectWeekSyncStyles();
+        const branch = typeof currentBranch !== 'undefined' ? currentBranch : global.currentBranch;
+        const weekStart = typeof currentWeekStart !== 'undefined' ? currentWeekStart : global.currentWeekStart;
+        if (!branch || !(weekStart instanceof Date)) return;
+        const viewedMonday = dateKeyOf(weekStart);
+        const weekOptions = [];
+        for (let week = 1; week <= 8; week += 1) {
+            const monday = addDays(viewedMonday, 7 * week);
+            if (addDays(monday, 6) <= todayKey()) continue;
+            weekOptions.push(`<option value="${monday}">Tuần ${escapeHtml(weekLabel(monday))}${week === 1 ? ' (tuần sau)' : ` (${week} tuần sau)`}</option>`);
+        }
+        if (!weekOptions.length) {
+            uiService()?.toast?.('Tuần đang xem đã quá xa. Hãy mở tuần hiện tại rồi bấm lại "Tuần sau".', 'error');
+            return;
+        }
+        const root = document.createElement('div');
+        root.className = 'ch-backdrop';
+        root.innerHTML = `
+            <section class="ch-sheet" role="dialog" aria-modal="true" aria-labelledby="sw-title">
+                <header class="ch-head">
+                    <span class="ch-head-icon" style="background:#EEF2FF;color:#4338CA">${ICON_SYNC}</span>
+                    <div class="ch-head-text">
+                        <h2 id="sw-title">Xếp lịch tuần sau</h2>
+                        <p>Theo tuần đang xem ${escapeHtml(weekLabel(viewedMonday))} · ${escapeHtml(String(branch).toUpperCase())}</p>
+                    </div>
+                    <button type="button" class="ch-close" data-sw-close aria-label="Đóng">${ICON_CLOSE}</button>
+                </header>
+                <div class="ch-body">
+                    <p class="sw-intro">Tuần sau <b>tự dùng lịch tuần này</b> — không cần sao chép. Chỉ những ngày đã sửa riêng (lịch riêng) mới không tự đổi theo; tích để đồng bộ.</p>
+                    <label class="sw-week">Tuần cần xếp <select data-sw-week>${weekOptions.join('')}</select></label>
+                    <div data-sw-list><p class="si-loading">Đang tải lịch…</p></div>
+                    <div class="sw-actions">
+                        <button type="button" class="btn btn-primary ch-submit" data-sw-apply disabled>Đồng bộ ngày đã chọn</button>
+                        <button type="button" class="sc-quiet" data-sw-open>Mở tuần này để xếp tiếp</button>
+                    </div>
+                </div>
+            </section>`;
+        const state = { root, branch, viewedMonday, days: [], busy: false, loadToken: 0, returnFocus: document.activeElement };
+        state.keyHandler = event => { if (event.key === 'Escape' && !state.busy) closeWeekSync(); };
+        weekSyncState = state;
+        document.body.appendChild(root);
+        document.documentElement.classList.add('ch-open');
+        document.addEventListener('keydown', state.keyHandler);
+        const select = root.querySelector('[data-sw-week]');
+        const list = root.querySelector('[data-sw-list]');
+        const applyButton = root.querySelector('[data-sw-apply]');
+        const openButton = root.querySelector('[data-sw-open]');
+
+        const refreshApply = () => {
+            const picked = root.querySelectorAll('[data-sw-pick]:checked').length;
+            applyButton.disabled = state.busy || picked === 0;
+            applyButton.textContent = picked ? `Đồng bộ ${picked} ngày đã chọn theo tuần này` : 'Không có ngày nào cần đồng bộ';
+            openButton.textContent = `Mở tuần ${weekLabel(select.value)} để xếp tiếp`;
+        };
+        const load = async () => {
+            const token = ++state.loadToken;
+            list.innerHTML = '<p class="si-loading">Đang tải lịch…</p>';
+            applyButton.disabled = true;
+            try {
+                const { lists, docs } = await loadWeekSync(branch, viewedMonday, select.value);
+                if (token !== state.loadToken || weekSyncState !== state) return;
+                state.days = planWeekSync({ branch, viewedMonday, targetMonday: select.value, today: todayKey(), lists, docs });
+                list.innerHTML = `<div class="sw-days">${state.days.map(day => weekSyncDayHtml(day, branch)).join('')}</div>`;
+            } catch (error) {
+                if (token !== state.loadToken) return;
+                console.warn('[ScheduleCarryover] week sync load', error);
+                list.innerHTML = `<p class="ch-summary is-error">Chưa tải được lịch: ${escapeHtml(error?.message || error)}. Đóng và thử lại.</p>`;
+            }
+            refreshApply();
+        };
+        select.addEventListener('change', load);
+        root.addEventListener('change', event => { if (event.target.closest('[data-sw-pick]')) refreshApply(); });
+        root.addEventListener('click', async event => {
+            if (state.busy) return;
+            if (event.target === root || event.target.closest('[data-sw-close]')) { closeWeekSync(); return; }
+            const toggle = event.target.closest('[data-sw-toggle]');
+            if (toggle) {
+                const detail = root.querySelector(`[data-sw-detail="${toggle.dataset.swToggle}"]`);
+                const open = detail.hidden;
+                detail.hidden = !open;
+                toggle.setAttribute('aria-expanded', String(open));
+                toggle.textContent = open ? 'Ẩn chi tiết' : 'Xem chi tiết';
+                return;
+            }
+            if (event.target.closest('[data-sw-open]')) {
+                const offset = Math.round((parseKey(select.value) - parseKey(viewedMonday)) / 86400000);
+                closeWeekSync();
+                if (typeof global.changeWeek === 'function') global.changeWeek(offset);
+                else if (typeof changeWeek === 'function') changeWeek(offset);
+                return;
+            }
+            if (!event.target.closest('[data-sw-apply]')) return;
+            const picked = [...root.querySelectorAll('[data-sw-pick]:checked')].map(input => state.days[Number(input.dataset.swPick)]).filter(Boolean);
+            if (!picked.length) return;
+            const canTrack = typeof global.beginScheduleMutation === 'function';
+            if (canTrack && !global.beginScheduleMutation('week-sync')) return;
+            state.busy = true;
+            applyButton.disabled = true;
+            applyButton.textContent = 'Đang đồng bộ…';
+            const done = [];
+            const failed = [];
+            for (const day of picked) {
+                const drop = new Set([...root.querySelectorAll(`[data-sw-drop="${day.index}"]:checked`)].map(input => input.value));
+                const keepTargetOnly = new Set(day.extras.map(extra => extra.key).filter(key => !drop.has(key)));
+                try {
+                    await applyPair({ targetId: day.targetId, sourceId: day.sourceId, target: day.target, source: day.source },
+                        { keepTargetOnly, conflictMessage: 'Lịch vừa có người sửa' });
+                    done.push(dayLabel(day.targetKey));
+                } catch (error) {
+                    console.error('[ScheduleCarryover] week sync', day.targetId, error);
+                    failed.push(`${dayLabel(day.targetKey)}: ${error?.message || error}`);
+                }
+            }
+            state.busy = false;
+            if (canTrack) await global.finishScheduleMutation('week-sync');
+            const ui = uiService();
+            if (done.length) ui?.toast?.(escapeHtml(`Đã đồng bộ ${done.join(', ')} theo tuần đang xem.`), 'success');
+            if (failed.length) ui?.toast?.(escapeHtml(`Chưa đồng bộ được ${failed.join('; ')}. Đã tải lại — thử lại.`), 'error');
+            invalidate();
+            if (typeof global.renderTable === 'function') global.renderTable();
+            if (weekSyncState === state) await load();
+        });
+        refreshApply();
+        await load();
+        root.querySelector('[data-sw-close]')?.focus();
+    }
+
+    global.ScheduleCarryover = { renderHint, invalidate, openWeekSync, _test: { matchRows, diffDays, mergeDay, layoutFingerprint, findPairs, applyPair, planWeekSync, targetOnlyRows } };
+    global.openScheduleWeekSync = openWeekSync;
     global.renderScheduleCarryoverHint = renderHint;
 })(typeof window !== 'undefined' ? window : globalThis);

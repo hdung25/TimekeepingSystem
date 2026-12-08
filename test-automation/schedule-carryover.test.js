@@ -172,5 +172,54 @@ const oct21 = {
         assert.equal((await ctx.ScheduleCarryover._test.findPairs('cs1', '2026-10-21')).length, 0);
         assert.equal((await ctx.ScheduleCarryover._test.findPairs('cs1', '2026-10-14')).length, 0);
     }
+    {
+        // v293 "Tuần sau" (08/12/2026): tuần 14–20/12 bị "Sao Chép Tuần" chụp từ 04/12 nên thiếu
+        // Kèm tại nhà của Thảo xếp ở tuần 07–13/12; T2 14/12 có Kèm của Nhàn chỉ xếp riêng ở tuần sau.
+        const kem = (gv, extra = {}) => row('Kèm 1:1 tại nhà', '', { start: '19:45', end: '21:00', gvList: [{ id: gv, name: gv }], gvId: gv, gv, ...extra });
+        const store = {
+            'schedules/cs1__2026-12-07': { evening1: [row('E4', 'P06')], _revision: 5 },
+            'schedules/cs1__2026-12-08': { evening1: [row('FFS04', 'P09')], evening2: [kem('thao')], _revision: 5 },
+            'schedules/cs1__2026-12-14': { evening1: [row('E4', 'P06', { shiftId: 'keep_e4', note: 'ghi chú 14/12' })], evening2: [kem('nhan', { shiftId: 'nhan_kem' })], _revision: 1 },
+            'schedules/cs1__2026-12-15': { evening1: [row('FFS04', 'P09', { shiftId: 'keep_ffs', gvThayTeList: [{ id: 'sub', name: 'Sub' }] }), row('FFSO4', 'P09', { shiftId: 'dup' })], _revision: 1 },
+            'schedules/cs1__2026-12-09': { evening1: [row('GTNL', 'P02')], _revision: 3 },
+            'schedules/cs1__2026-12-23': { evening1: [row('GTNL', 'P05')], _revision: 1 }
+        };
+        const ctx = load('2026-12-08', store);
+        const { planWeekSync, applyPair } = ctx.ScheduleCarryover._test;
+        const lists = { 1: ['cs1__2026-12-07', 'cs1__2026-12-14'], 2: ['cs1__2026-12-08', 'cs1__2026-12-15'], 3: ['cs1__2026-12-09', 'cs1__2026-12-23'] };
+        const docsMap = Object.fromEntries(Object.entries(store).map(([key, value]) => [key.replace('schedules/', ''), clone(value)]));
+        const days = planWeekSync({ branch: 'cs1', viewedMonday: '2026-12-07', targetMonday: '2026-12-14', today: '2026-12-08', lists, docs: docsMap });
+        assert.deepEqual(clone(days.map(day => day.status)), ['differs', 'differs', 'follows', 'empty', 'empty', 'empty', 'empty']);
+        assert.equal(days[0].defaultChecked, false, 'T2 14/12 only has its own extra class → nothing to sync by default');
+        assert.deepEqual(clone(days[0].extras.map(extra => extra.key)), ['evening2:0']);
+        assert.equal(days[1].defaultChecked, true, 'T3 15/12 misses Thảo\'s class → sync suggested');
+        assert.deepEqual(clone(days[1].extras.map(extra => extra.key)), ['evening1:1']);
+        // Tuần sau nữa: T4 23/12 lịch riêng lệch 16/12 (16/12 vẫn kế thừa 09/12) → "via" chỉ khi đích kế thừa ngày giữa.
+        const later = planWeekSync({ branch: 'cs1', viewedMonday: '2026-12-07', targetMonday: '2026-12-21', today: '2026-12-08', lists, docs: docsMap });
+        assert.equal(later[2].status, 'differs');
+        assert.equal(later[0].status, 'via', 'T2 21/12 inherits the own 14/12, not the viewed 07/12');
+
+        // Đồng bộ T3 15/12 giữ lớp riêng (mặc định) → thêm Kèm của Thảo, giữ GV thay của FFS04, không xoá FFSO4.
+        const day = days[1];
+        await applyPair({ targetId: day.targetId, sourceId: day.sourceId, target: day.target, source: day.source },
+            { keepTargetOnly: new Set(day.extras.map(extra => extra.key)) });
+        let written = ctx.db.writes.at(-1)[1];
+        assert.deepEqual(clone(written.evening1.map(r => r.shiftId)), ['keep_ffs', 'dup']);
+        assert.deepEqual(clone(written.evening1[0].gvThayTeList), [{ id: 'sub', name: 'Sub' }]);
+        assert.deepEqual(clone(written.evening2.map(r => r.gvId)), ['thao']);
+        assert.equal(written._revision, 2);
+        // Tích "Bỏ" lớp riêng → lớp đó mới bị xoá.
+        ctx.ScheduleCarryover.invalidate();
+        const again = planWeekSync({ branch: 'cs1', viewedMonday: '2026-12-07', targetMonday: '2026-12-14', today: '2026-12-08', lists,
+            docs: { ...docsMap, 'cs1__2026-12-15': clone(store['schedules/cs1__2026-12-15']) } });
+        assert.equal(again[1].status, 'differs');
+        assert.equal(again[1].defaultChecked, false, 'after syncing only the kept extra class differs');
+        await applyPair({ targetId: again[1].targetId, sourceId: again[1].sourceId, target: again[1].target, source: again[1].source }, { keepTargetOnly: new Set() });
+        written = ctx.db.writes.at(-1)[1];
+        assert.deepEqual(clone(written.evening1.map(r => r.shiftId)), ['keep_ffs']);
+        // Ngày đã qua / hôm nay không bao giờ được chọn.
+        const pastPlan = planWeekSync({ branch: 'cs1', viewedMonday: '2026-11-30', targetMonday: '2026-12-07', today: '2026-12-08', lists, docs: docsMap });
+        assert.deepEqual(clone(pastPlan.slice(0, 2).map(d => d.status)), ['past', 'past']);
+    }
     console.log('schedule-carryover tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
