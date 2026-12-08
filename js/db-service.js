@@ -1442,7 +1442,7 @@ const DBService = {
         const publicKeys = [
             'id', 'name', 'displayName', 'username', 'role', 'roles',
             'specialty', 'specialties', 'branch', 'branches', 'department',
-            'position', 'title', 'isActive', 'active', 'status', 'scheduleColor'
+            'position', 'title', 'isActive', 'active', 'status', 'scheduleColor', 'staffCode'
         ];
         const directoryProfile = {};
         publicKeys.forEach(key => {

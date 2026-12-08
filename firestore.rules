@@ -176,8 +176,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'id', 'name', 'displayName', 'username', 'role', 'roles',
           'specialty', 'specialties', 'branch', 'branches', 'department',
-          'position', 'title', 'isActive', 'active', 'status', 'scheduleColor'
-        ]);
+          'position', 'title', 'isActive', 'active', 'status', 'scheduleColor', 'staffCode'
+        ])
+        && request.resource.data.get('staffCode', '') is string
+        && request.resource.data.get('staffCode', '').size() <= 8;
     }
     function matchesStaffProfileName(staffId, suppliedName) {
       return suppliedName is string

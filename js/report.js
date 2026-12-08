@@ -369,12 +369,12 @@ async function populateStaffSelect() {
     // MSNV đọc từ cuối tên đăng nhập (39, N1, V3). Thứ tự chủ trung tâm 08/11: hết số
     // (1 → 70) rồi mới đến chữ theo A→Z (N1… rồi V1…), cùng chữ thì xét số; không mã xuống cuối.
     users.forEach(u => {
-        const code = StaffCodeOrder.parse(u.username);
+        const code = StaffCodeOrder.parse(u);
         u.msnvStr = code ? code.text : '';
         u.msnv = code ? code.number : null;
     });
 
-    users.sort((a, b) => StaffCodeOrder.compareUsernames(a.username, b.username) ||
+    users.sort((a, b) => StaffCodeOrder.compareUsers(a, b) ||
         // Cùng mã hoặc không có mã: xếp theo tên đăng nhập để thứ tự Trước/Tiếp luôn cố định.
         (a.username || '').localeCompare(b.username || '', 'vi', { numeric: true, sensitivity: 'base' }));
 

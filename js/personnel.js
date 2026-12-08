@@ -172,9 +172,34 @@
         return { letter: last.toUpperCase(), number: number, text: last.toUpperCase() + digits };
     }
 
+    // Mã riêng đặt ở form Sửa (v299): user.staffCode thắng mã cuối tên đăng nhập.
+    // Chỉ là nhãn hiển thị/xếp thứ tự — công, lương, lịch đều theo id nên không bị ảnh hưởng.
+    function ownStaffCode(value) {
+        var match = String(value == null ? '' : value).trim().toUpperCase().match(/^([A-Z]?)(\d{1,4})$/);
+        if (!match || parseInt(match[2], 10) === 0) return null;
+        return { letter: match[1], number: parseInt(match[2], 10), text: match[1] + match[2] };
+    }
+    function userCode(user) {
+        return (user && ownStaffCode(user.staffCode)) || parseStaffCode(user && user.username);
+    }
+    function sameCode(a, b) { return !!(a && b && a.letter === b.letter && a.number === b.number); }
+
+    // Mã đang bị 2 người trở lên dùng chung → [{ text, users: [...] }].
+    function duplicateCodes(users) {
+        var groups = {};
+        users.forEach(function (u) {
+            var code = userCode(u);
+            if (!code) return;
+            var key = code.letter + code.number;
+            (groups[key] = groups[key] || { text: code.text, users: [] }).users.push(u);
+        });
+        return Object.keys(groups).map(function (k) { return groups[k]; })
+            .filter(function (g) { return g.users.length > 1; });
+    }
+
     // Số trước (nhỏ → lớn), rồi chữ theo A→Z (N1, N2… rồi V1, V2…), không có mã xuống cuối.
     function compareStaffCodes(a, b) {
-        var codeA = parseStaffCode(a.username), codeB = parseStaffCode(b.username);
+        var codeA = userCode(a), codeB = userCode(b);
         if (codeA && !codeB) return -1;
         if (!codeA && codeB) return 1;
         if (codeA && codeB) {
@@ -186,7 +211,7 @@
 
     function sortUsers(users) {
         users.forEach(function (u) {
-            var code = parseStaffCode(u.username);
+            var code = userCode(u);
             u._msnvStr = code ? code.text : '';
             u._msnv = code ? code.number : null;
         });
@@ -227,7 +252,7 @@
     function describeFreeCodes(users) {
         var groups = {};
         users.forEach(function (u) {
-            var code = parseStaffCode(u.username);
+            var code = userCode(u);
             if (!code) return;
             (groups[code.letter] = groups[code.letter] || {})[code.number] = true;
         });
@@ -363,6 +388,21 @@
                 '<button class="ns-chip' + (allOn ? ' active' : '') + '" onclick="NhanSu.toggleSelectAll()">' +
                 (allOn ? 'Bỏ chọn ' : 'Chọn tất cả ') + visible.length + ' người đang hiện</button>';
         }
+
+        var dupBox = document.getElementById('ns-dup-warn');
+        if (!dupBox) {
+            dupBox = document.createElement('div');
+            dupBox.id = 'ns-dup-warn';
+            list.parentNode.insertBefore(dupBox, list);
+        }
+        var dups = duplicateCodes(state.users);
+        dupBox.innerHTML = dups.length ? '<div style="margin:0 0 .8rem;padding:.7rem .9rem;border-radius:12px;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;font-size:.85rem;line-height:1.5">' +
+            '<b>⚠ Có mã số bị trùng</b> — bấm vào tên để mở Sửa và đổi mã (không ảnh hưởng bảng công):' +
+            dups.map(function (g) {
+                return '<div>Mã <b>' + esc(g.text) + '</b>: ' + g.users.map(function (u) {
+                    return '<a href="#" style="color:#92400E;font-weight:700" onclick="NhanSu.editStaff(\'' + esc(u.id) + '\');return false;">' + esc(u.name || u.username) + '</a>';
+                }).join(', ') + '</div>';
+            }).join('') + '</div>' : '';
 
         list.innerHTML = visible.length > 0
             ? visible.map(renderCard).join('')
@@ -556,11 +596,14 @@
         document.getElementById('ns-staff-id').value = user ? user.id : '';
         document.getElementById('ns-staff-name').value = user ? (user.name || '') : '';
         document.getElementById('ns-staff-username').value = user ? (user.username || '') : '';
-        // Mã số chỉ nhập khi tạo mới; người đã có tài khoản đổi mã bằng cách sửa tên đăng nhập.
+        // Sửa nhân viên cũng đổi được mã số (v299): chỉ đổi nhãn MSNV, tên đăng nhập giữ nguyên.
         state.usernameTouched = false;
-        document.getElementById('ns-staff-code').value = '';
-        document.getElementById('ns-staff-code-field').style.display = user ? 'none' : '';
-        document.getElementById('ns-staff-code-free').textContent = user ? '' : describeFreeCodes(state.users);
+        var currentCode = user ? userCode(user) : null;
+        document.getElementById('ns-staff-code').value = currentCode ? currentCode.text : '';
+        document.getElementById('ns-staff-code-field').style.display = '';
+        document.getElementById('ns-staff-code-free').textContent = (user
+            ? 'Đổi mã ở đây chỉ đổi số hiển thị/xếp thứ tự; tên đăng nhập, mật khẩu, công và lương giữ nguyên. '
+            : '') + describeFreeCodes(state.users);
         var passwordInput = document.getElementById('ns-staff-password');
         passwordInput.value = '';
         passwordInput.required = !user;
@@ -633,25 +676,25 @@
         var isNew = !state.editing || !id;
         var existing = id ? state.users.find(function (u) { return u.id === id; }) : null;
 
-        if (isNew) {
-            var staffCode = normalizeStaffCode(document.getElementById('ns-staff-code').value);
-            if (!staffCode) {
-                UIService.toast('Vui lòng nhập mã số nhân viên, ví dụ 77, N6 hoặc V2.', 'error');
-                return;
-            }
-            var parsedCode = parseStaffCode(username);
-            if (!parsedCode || parsedCode.text !== staffCode) {
-                UIService.toast('Tên đăng nhập phải kết thúc bằng mã ' + staffCode + ', ví dụ ' + (suggestUsername(name, staffCode) || 'ten' + staffCode.toLowerCase()) + '.', 'error');
-                return;
-            }
-            var codeOwner = state.users.find(function (u) {
-                var code = parseStaffCode(u.username);
-                return code && code.letter === parsedCode.letter && code.number === parsedCode.number;
-            });
-            if (codeOwner) {
-                UIService.toast('Mã ' + staffCode + ' đã thuộc về ' + (codeOwner.name || codeOwner.username) + '.', 'error');
-                return;
-            }
+        var staffCode = normalizeStaffCode(document.getElementById('ns-staff-code').value);
+        if (!staffCode) {
+            UIService.toast('Vui lòng nhập mã số nhân viên, ví dụ 77, N6 hoặc V2.', 'error');
+            return;
+        }
+        var wantedCode = ownStaffCode(staffCode);
+        var usernameCode = parseStaffCode(username);
+        if (isNew && !sameCode(usernameCode, wantedCode)) {
+            UIService.toast('Tên đăng nhập phải kết thúc bằng mã ' + staffCode + ', ví dụ ' + (suggestUsername(name, staffCode) || 'ten' + staffCode.toLowerCase()) + '.', 'error');
+            return;
+        }
+        // Chỉ chặn khi đổi sang mã mới: người đang trùng mã vẫn lưu được các sửa khác.
+        var codeChanged = isNew || !existing || !sameCode(userCode(existing), wantedCode);
+        var codeOwner = codeChanged && state.users.find(function (u) {
+            return u.id !== id && sameCode(userCode(u), wantedCode);
+        });
+        if (codeOwner) {
+            UIService.toast('Mã ' + staffCode + ' đã thuộc về ' + (codeOwner.name || codeOwner.username) + '. Đổi mã người đó trước hoặc chọn mã khác.', 'error');
+            return;
         }
 
         if (isNew && password.length < 6) {
@@ -670,6 +713,8 @@
             roles: checkedRoles,
             teachingMode: state.mode,
             scheduleColor: document.getElementById('ns-staff-color').value,
+            // Trùng mã cuối tên đăng nhập thì để trống: tên đăng nhập vẫn là nguồn mã mặc định.
+            staffCode: sameCode(usernameCode, wantedCode) ? '' : wantedCode.text,
             // Khối họp định kỳ (trang Họp dùng để mời và tính vắng). Trống = máy tự đoán.
             specialties: Array.prototype.slice
                 .call(document.querySelectorAll('#ns-meeting-groups input[type="checkbox"]:checked'))
@@ -1221,6 +1266,8 @@
         markUsernameTouched: markUsernameTouched,
         _parseStaffCode: parseStaffCode,
         _sortUsers: sortUsers,
+        _userCode: userCode,
+        _duplicateCodes: duplicateCodes,
         _normalizeStaffCode: normalizeStaffCode,
         _suggestUsername: suggestUsername,
         _describeFreeCodes: describeFreeCodes,

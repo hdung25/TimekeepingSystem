@@ -73,7 +73,7 @@
             const stats = policy.statistics(staffId, policy.previousMonths(today, 3), monthly, { lifecycle });
             const groups = overview.buildGroups(profile, inferred, today);
             const base = {
-                staffId, name: text(user.name || user.username || staffId), code: text(user.username).toUpperCase(), msnv: staffNumber(user.username),
+                staffId, name: text(user.name || user.username || staffId), code: text(user.username).toUpperCase(), msnv: staffNumber(user),
                 stats, attendance: attendancePercent(stats), profileRevision: Number(profile.revision || 0)
             };
             if (!groups.length) {
@@ -109,8 +109,8 @@
 
     const staffOrder = () => root.StaffCodeOrder || require('./staff-code-order.js');
     // MSNV = mã cuối của tên đăng nhập (QUYNH64 → 64, anhv3 → V3), giống trang Nhân sự.
-    function staffNumber(username) {
-        return staffOrder().codeText(username);
+    function staffNumber(user) {
+        return staffOrder().codeText(user);
     }
     // Owner 06/10 + 08/11: xếp theo MSNV — hết số rồi đến chữ A→Z (N1… V1…); không mã xuống cuối.
     function compareRows(a, b) {

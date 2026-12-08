@@ -239,12 +239,12 @@
 
     // MSNV = mã cuối tên đăng nhập: 39, N1, V3 (js/staff-code-order.js).
     function msnvOf(u) {
-        return window.StaffCodeOrder.codeText(u && u.username);
+        return window.StaffCodeOrder.codeText(u || '');
     }
 
     // Cùng thứ tự với bảng ở trang Tính Lương (report.js populateStaffSelect): số → N → V.
     function compareStaff(a, b) {
-        return window.StaffCodeOrder.compareUsernames(a.u && a.u.username, b.u && b.u.username) ||
+        return window.StaffCodeOrder.compareUsers(a.u || '', b.u || '') ||
             String(a.account || a.staffName).localeCompare(String(b.account || b.staffName), 'vi');
     }
 

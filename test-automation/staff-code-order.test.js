@@ -13,4 +13,10 @@ assert.equal(O.codeText('admin1'), '');
 
 const codes = ['V3', '', 'N1', '70', '1', 'N5', 'V1', '02'];
 assert.deepEqual(codes.slice().sort(O.compareCodes), ['1', '02', '70', 'N1', 'N5', 'V1', 'V3', '']);
+// v299: hồ sơ có mã riêng staffCode → dùng mã đó; chuỗi vẫn đọc từ tên đăng nhập.
+assert.equal(O.codeText({ username: 'lan39', staffCode: '40' }), '40');
+assert.equal(O.codeText({ username: 'lan39' }), '39');
+assert.equal(O.codeText({ username: 'lan39', staffCode: 'n2' }), 'N2');
+assert.ok(O.compareUsers({ username: 'lan39', staffCode: '05' }, { username: 'an08' }) < 0);
+assert.equal(O.parse({ username: 'admin1' }), null);
 console.log('staff-code-order ok');

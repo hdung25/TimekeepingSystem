@@ -58,3 +58,14 @@ assert.match(page, /Mã số nhân viên <i>\*<\/i>/);
 assert.match(page, /id="ns-staff-code"[^>]*NhanSu\.fillSuggestedUsername/);
 
 console.log('personnel-staff-code: ok');
+
+// v299: mã riêng (staffCode) thắng mã cuối tên đăng nhập; phát hiện mã trùng.
+assert.strictEqual(N._userCode({ username: 'lan39', staffCode: '40' }).text, '40');
+assert.strictEqual(N._userCode({ username: 'lan39', staffCode: '' }).text, '39');
+assert.strictEqual(N._userCode({ username: 'lan39', staffCode: 'bad' }).text, '39');
+const withOwn = N._sortUsers([{ username: 'dung39' }, { username: 'lan39', staffCode: '05' }, { username: 'anhv3', staffCode: 'N7' }]);
+assert.deepStrictEqual(plain(withOwn.map((u) => u._msnvStr)), ['05', '39', 'N7']);
+const dups = N._duplicateCodes([{ username: 'dung39' }, { username: 'lan39' }, { username: 'an08' }, { username: 'x40', staffCode: '08' }]);
+assert.deepStrictEqual(plain(dups.map((g) => [g.text, g.users.length])).sort(), [['08', 2], ['39', 2]]);
+assert.deepStrictEqual(plain(N._duplicateCodes([{ username: 'dung39' }, { username: 'lan39', staffCode: '40' }])), []);
+console.log('personnel-staff-code: own code ok');

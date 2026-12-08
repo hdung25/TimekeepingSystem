@@ -7,7 +7,21 @@
 (function (root) {
     'use strict';
 
-    function parse(username) {
+    // Mã riêng (v299, chị Diễm 08/12): user.staffCode = "30", "N2", "V3"… đặt ở trang Nhân sự,
+    // dùng khi mã trên giấy khác mã cuối tên đăng nhập. Đổi mã KHÔNG đổi tên đăng nhập hay id,
+    // nên công, lương, lịch (đều theo id) không bị ảnh hưởng.
+    function ownCode(value) {
+        var match = String(value == null ? '' : value).trim().toUpperCase().match(/^([A-Z]?)(\d{1,4})$/);
+        if (!match || parseInt(match[2], 10) === 0) return null;
+        return { letter: match[1], number: parseInt(match[2], 10), text: match[1] + match[2] };
+    }
+
+    // Nhận tên đăng nhập (chuỗi) hoặc hồ sơ nhân viên ({ username, staffCode }).
+    function parse(userOrUsername) {
+        if (userOrUsername && typeof userOrUsername === 'object') {
+            return ownCode(userOrUsername.staffCode) || parse(userOrUsername.username);
+        }
+        var username = userOrUsername;
         var match = String(username == null ? '' : username).trim().match(/^(.*?)(\d+)$/);
         if (!match || /^admin$/i.test(match[1])) return null;
         var before = match[1], digits = match[2];
@@ -53,7 +67,7 @@
         return 0;
     }
 
-    var api = { parse: parse, codeText: codeText, compareUsernames: compareUsernames, compareCodes: compareCodes };
+    var api = { parse: parse, ownCode: ownCode, codeText: codeText, compareUsernames: compareUsernames, compareUsers: compareUsernames, compareCodes: compareCodes };
     root.StaffCodeOrder = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

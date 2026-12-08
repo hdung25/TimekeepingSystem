@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v298-ix-new-mode-20261208';
+const APP_RELEASE = 'tdt-chamcong-v299-msnv-20261208';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -48,19 +48,19 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/salary-review-notifications.js?v=20261008-owner-round-v1',
     '/js/salary-review.js?v=20261207-review-undo-v290',
     '/js/salary-review-overview-policy.js?v=20261110-review-id-v1',
-    '/js/salary-review-board-policy.js?v=20261207-rate-hist-v286',
+    '/js/salary-review-board-policy.js?v=20261208-msnv-v299',
     '/js/salary-review-history.js?v=20261207-review-undo-v290',
     '/js/salary-review-board.js?v=20261207-review-undo-v290',
-    '/js/reception-salary-review.js?v=20261108-keep-button-v1',
+    '/js/reception-salary-review.js?v=20261208-msnv-v299',
     '/js/payslip-schedule-core.js?v=20261008-owner-round-v1',
     '/js/payslip-schedule.js?v=20261008-owner-round-v1',
     '/js/main.js?v=20261130-cost-v1',
     '/js/startup-recovery.js?v=20260929-owner-round-v1',
     '/js/firebase-config.js?v=20260926-mobile-ui-v1',
-    '/js/db-service.js?v=20261201-fixed-week-v283',
+    '/js/db-service.js?v=20261208-msnv-v299',
     '/js/meeting-attendance-policy.js?v=20261030-makeup-delete-v1',
     '/js/class-rate-groups.js?v=20261030-makeup-delete-v1',
-    '/js/report.js?v=20261208-ix-new-mode-v298',
+    '/js/report.js?v=20261208-msnv-v299',
     '/js/teacher-attendance-policy.js?v=20261208-ix-new-mode-v298',
     '/js/teacher-attendance-editor.js?v=20261208-ix-new-mode-v298',
     '/js/hours-bonus-config.js?v=20261208-ix-new-mode-v298',
@@ -76,8 +76,8 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/subject-rate-policy.js?v=20260809-subject-rate-v1',
     '/js/mon-hoc.js?v=20261208-subject-stop-v297',
     '/js/subject-usage.js?v=20261208-subject-stop-v297',
-    '/js/personnel.js?v=20261208-subject-stop-v297',
-    '/js/staff-code-order.js?v=20261108-staff-order-v1',
+    '/js/personnel.js?v=20261208-msnv-v299',
+    '/js/staff-code-order.js?v=20261208-msnv-v299',
     '/js/auth-guard.js?v=20261106-partner-view-v1',
     '/js/auth-helper.js?v=20260906-early10-recovery-v1',
     '/js/chart-service.js?v=20261130-cost-v1',
@@ -97,7 +97,7 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/pdf-export.js?v=20261111-tax-blank-v1',
     '/js/receptionist-schedule.js?v=20260926-mobile-ui-v1',
     '/js/timekeeping.js?v=20261003-chain-v1',
-    '/js/salary-bulk-export.js?v=20261111-tax-blank-v1',
+    '/js/salary-bulk-export.js?v=20261208-msnv-v299',
     '/js/lucide-lite.js?v=20261208-lucide-lite-v296',
     '/images/TUDUYTRE.jpg',
     '/images/logo-192.webp',

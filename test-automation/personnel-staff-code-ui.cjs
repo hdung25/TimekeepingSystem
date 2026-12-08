@@ -106,8 +106,56 @@ async function main() {
 
         const createdId = await page.evaluate(() => NhanSu._state.users.find(u => u.username === 'huyenn2').id);
         await page.evaluate(id => NhanSu.editStaff(id), createdId);
-        assert.equal(await page.$eval('#ns-staff-code-field', el => getComputedStyle(el).display), 'none');
-        console.log('PASS edit sheet keeps the existing form');
+        assert.notEqual(await page.$eval('#ns-staff-code-field', el => getComputedStyle(el).display), 'none');
+        assert.equal(await page.$eval('#ns-staff-code', el => el.value), 'N2');
+        assert.match(await page.$eval('#ns-staff-code-free', el => el.textContent), /tên đăng nhập, mật khẩu, công và lương giữ nguyên/);
+        await page.evaluate(() => NhanSu.closeStaffSheet());
+        console.log('PASS edit sheet shows the current code');
+
+        // v299 (chị Diễm 08/12): 2 người cùng mã 39 → cảnh báo; đổi mã người thứ hai không đổi tên đăng nhập.
+        await env.withSecurityRulesDisabled(async c => {
+            const db = c.firestore();
+            await db.collection('users').doc('fx-lan39').set({ id: 'fx-lan39', username: 'lan39', name: 'NV lan39', role: 'staff', roles: ['staff'], salary_config: {}, password: 'old-pass', authUid: 'fx-lan-auth' });
+            await db.collection('staff_directory').doc('fx-lan39').set({ id: 'fx-lan39', username: 'lan39', name: 'NV lan39', role: 'staff', roles: ['staff'] });
+        });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('#ns-list .ns-card', { timeout: 30000 });
+        await page.waitForFunction(() => /Mã 39: NV dung39, NV lan39|Mã 39: NV lan39, NV dung39/.test(document.getElementById('ns-dup-warn').textContent), { timeout: 10000 });
+        console.log('PASS duplicate code warning');
+
+        await page.evaluate(() => {
+            window.__authCalls = 0;
+            AuthHelper.syncUser = async () => { window.__authCalls++; return { uid: 'x' }; };
+        });
+        // Đổi sang mã đang có người dùng → chặn.
+        await page.evaluate(() => NhanSu.editStaff('fx-lan39'));
+        await page.waitForSelector('#ns-staff-sheet.open #ns-staff-code', { visible: true });
+        assert.equal(await page.$eval('#ns-staff-code', el => el.value), '39');
+        await page.$eval('#ns-staff-code', el => { el.value = '08'; });
+        await page.click('#ns-staff-submit');
+        await page.waitForFunction(() => /Mã 08 đã thuộc về NV an08/.test(document.body.innerText), { timeout: 10000 });
+        // Đổi sang mã trống → lưu, tên đăng nhập + Auth không đổi.
+        await page.$eval('#ns-staff-code', el => { el.value = '40'; });
+        await page.click('#ns-staff-submit');
+        await page.waitForFunction(() => !document.getElementById('ns-staff-sheet').classList.contains('open'), { timeout: 30000 });
+        await page.waitForFunction(() => NhanSu._state.users.some(u => u.id === 'fx-lan39' && u.staffCode === '40'), { timeout: 30000 });
+        let saved, dir;
+        await env.withSecurityRulesDisabled(async c => {
+            saved = (await c.firestore().doc('users/fx-lan39').get()).data();
+            dir = (await c.firestore().doc('staff_directory/fx-lan39').get()).data();
+        });
+        assert.equal(saved.username, 'lan39', 'tên đăng nhập giữ nguyên');
+        assert.equal(saved.staffCode, '40');
+        assert.equal(dir.staffCode, '40', 'các trang khác đọc được mã mới');
+        assert.equal(await page.evaluate(() => window.__authCalls), 0, 'không đụng tài khoản đăng nhập');
+        assert.deepEqual(await badges(), ['08', '39', '40', '75', 'N1', 'N2', 'N5', 'V1', 'V3', '—']);
+        assert.equal(await page.$eval('#ns-dup-warn', el => el.textContent.trim()), '');
+        console.log('PASS code changed to 40 without touching login; warning cleared');
+
+        // Đặt lại đúng mã cuối tên đăng nhập → bỏ mã riêng.
+        await page.evaluate(() => NhanSu.editStaff('fx-lan39'));
+        await page.waitForSelector('#ns-staff-sheet.open #ns-staff-code', { visible: true });
+        assert.equal(await page.$eval('#ns-staff-code', el => el.value), '40');
 
         assert.deepEqual(errors, []);
     } finally {

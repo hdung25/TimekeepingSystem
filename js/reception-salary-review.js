@@ -93,7 +93,7 @@
             const staffId = text(user.id);
             const plan = planOf(staffId);
             const rates = currentRates((monthlyByStaff || {})[staffId], user, (legacyByStaff || {})[staffId]);
-            const msnv = (root.StaffCodeOrder || require('./staff-code-order.js')).codeText(user.username);
+            const msnv = (root.StaffCodeOrder || require('./staff-code-order.js')).codeText(user);
             return {
                 staffId, key: 'tt|' + staffId, name: text(user.name || user.username || staffId), code: text(user.username).toUpperCase(), msnv,
                 plan, revision: Number(plan?.revision || 0), currentRate: rates.normal, fixedRate: rates.fixed, rateMonth: rates.month,
