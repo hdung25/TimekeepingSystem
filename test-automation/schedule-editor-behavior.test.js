@@ -624,34 +624,6 @@ test('a pending staffing popup does not open after navigating to another week or
     assert.deepEqual(h.messages, []);
 });
 
-test('copy freezes its source week/branch and reports partial success without overwriting destinations', async () => {
-    const h = harness();
-    const modal = h.element(); modal.id = 'copy-week-modal';
-    modal.dataset = { sourceMonday: '2026-09-14', sourceBranch: 'cs1' };
-    h.elements.set(modal.id, modal);
-    h.elements.set('copy-target-week', { value: '2026-09-21' });
-    h.run("currentBranch = 'cs2'; currentWeekStart = new Date(2026, 9, 5);");
-    const readKeys = [], writeKeys = [];
-    h.service.getSchedule = async (sourceKey, options) => {
-        readKeys.push(sourceKey);
-        assert.equal(options.source, 'server');
-        if (readKeys.length === 3) throw new Error('offline');
-        return { morning1: [row('source', { isClosed: true, classClosureHistory: [{ reason: 'one date only' }] })] };
-    };
-    h.service.createScheduleIfMissing = async (targetKey, data) => {
-        writeKeys.push(targetKey);
-        assert.equal(data.morning1[0].isClosed, undefined);
-        assert.equal(data.morning1[0].classClosureHistory, undefined);
-        return writeKeys.length === 1;
-    };
-    await h.context.executeCopyWeek();
-    assert.deepEqual(readKeys, ['cs1__2026-09-14', 'cs1__2026-09-15', 'cs1__2026-09-16']);
-    assert.deepEqual(writeKeys, ['cs1__2026-09-21', 'cs1__2026-09-22']);
-    assert.match(h.messages.at(-1).text, /Đã sao chép 1 ngày/);
-    assert.equal(h.run('scheduleMutationsPending.size'), 0);
-});
-
-
 function staffingSaveHarness({ admin = false } = {}) {
     const h = harness();
     h.context.TeacherShiftState = require('../js/teacher-shift-state.js');

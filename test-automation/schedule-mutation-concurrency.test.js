@@ -75,9 +75,11 @@ const copyCreate = db.slice(copyStart, db.indexOf('updateScheduleManifest:', cop
 assert.match(copyCreate, /db\.runTransaction/);
 assert.match(copyCreate, /if \(snapshot\.exists && !\(options\.replaceInheritanceStop === true &&\s*DBService\.isScheduleInheritanceStop\(snapshot\.data\(\)\)\)\) return/,
     'Week copy must preserve target days that already contain a schedule (only an empty inheritance stop may be filled)');
-assert.match(schedule, /createScheduleIfMissing\(tgtComposite, cleanData, \{ replaceInheritanceStop: true \}\)/);
+// v292: "Sao Chép Tuần" đã bỏ — sao chép biến cả tuần đích thành lịch riêng, chặn kế thừa.
+assert.doesNotMatch(schedule, /executeCopyWeek|openCopyWeekModal/, 'Week copy must stay removed (it froze future weeks)');
+assert.doesNotMatch(read('lich-lam.html'), /openCopyWeekModal|Sao Chép Tuần/, 'The copy-week button must stay removed');
 
-const popup = sliceFunction('window.showGVPopup', '// ================= COPY SCHEDULE');
+const popup = sliceFunction('window.showGVPopup', '// "Sao Chép Tuần" đã bỏ ở v292');
 assert.match(popup, /document\.createTextNode\(String\(g\?\.name/);
 assert.doesNotMatch(popup, /innerHTML\s*=\s*gvList\.map/,
     'Teacher names must not be interpolated into popup HTML');

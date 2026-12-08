@@ -190,7 +190,7 @@ const between = (source, from, to) => {
     assert.match(main, /inlineOpen\.toggleAttribute\('hidden', show\);\s*inlineOff\.toggleAttribute\('hidden', !show\);/);
 
     const lichLam = read('lich-lam.html');
-    assert.match(lichLam, /<div id="admin-actions" style="display: none; gap:0\.5rem; flex-wrap:wrap;">/, 'Sao Chép/Lưu Lịch ẩn mặc định; schedule.js mở cho người xếp lịch');
+    assert.match(lichLam, /<div id="admin-actions" style="display: none; gap:0\.5rem; flex-wrap:wrap;">/, 'Lưu Lịch ẩn mặc định; schedule.js mở cho người xếp lịch');
     assert.match(read('js/schedule.js'), /if \(adminActions\) adminActions\.style\.display = 'flex';/);
     assert.match(css, /#admin-actions\[style\*="display: none"\] \{ display: none !important; \}/);
 
