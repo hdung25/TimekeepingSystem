@@ -52,8 +52,13 @@
     const reportMonth = () => String(global.currentReportScope || '').split('__')[1] || '';
     // Mốc IX lấy từ "Chỉnh mốc giờ" (settings/hours_bonus_policy) theo đúng tháng đang tính;
     // bảng lương nào đã tự mang mốc riêng (hoursBonusPolicy.tiers) thì giữ mốc đó.
+    const reportStaffId = () => String(global.currentReportScope || '').split('__')[0] || '';
+    const reportStaffName = () => (typeof global.getTargetStaffName === 'function' && global.getTargetStaffName()) || 'giáo viên này';
     function hoursTiers(m) {
-        return global.HoursBonusConfig ? global.HoursBonusConfig.tiersFor(m, reportMonth()) : api.defaultHoursBonusTiers(m);
+        return global.HoursBonusConfig ? global.HoursBonusConfig.tiersFor(m, reportMonth(), reportStaffId()) : api.defaultHoursBonusTiers(m);
+    }
+    function hasPersonalTiers() {
+        return !!(global.HoursBonusConfig && global.HoursBonusConfig.personalTiers && global.HoursBonusConfig.personalTiers(reportStaffId(), reportMonth()));
     }
     function withHoursTiers(settings = {}) {
         if (Array.isArray(settings.hoursBonusPolicy?.tiers)) return settings;
@@ -78,7 +83,7 @@
     }
     function hoursTierBar(context, admin) {
         return '<div data-hours-tiers style="display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin:.5rem 0 0;padding:.45rem .6rem;border-radius:8px;background:#ecfdf5;font-size:.78rem;color:#065f46">' +
-            '<span><b>Mốc IX. Số giờ làm:</b> <span data-hours-tier-text>' + esc(tierLine(mode())) + '</span></span>' +
+            '<span><b>Mốc IX. Số giờ làm<span data-hours-tier-scope>' + (hasPersonalTiers() ? ' (riêng GV này)' : '') + '</span>:</b> <span data-hours-tier-text>' + esc(tierLine(mode())) + '</span></span>' +
             (admin ? '<button type="button" data-hours-edit style="margin-left:auto;border:1px solid #6ee7b7;background:#fff;color:#047857;border-radius:999px;padding:3px 10px;font-weight:700;font-size:.76rem;cursor:pointer">⚙ Chỉnh mốc giờ</button>' : '') +
             '</div>';
     }
@@ -204,10 +209,12 @@
         panel.addEventListener('click', event => {
             if (!event.target.closest('[data-hours-edit]') || !admin || !global.HoursBonusConfig) return;
             global.HoursBonusConfig.openEditor({
-                mode: mode(), month: reportMonth(),
+                mode: mode(), month: reportMonth(), staffId: reportStaffId(), staffName: reportStaffName(),
                 onSaved: () => {
                     const text = panel.querySelector('[data-hours-tier-text]');
                     if (text) text.textContent = tierLine(mode());
+                    const scopeTag = panel.querySelector('[data-hours-tier-scope]');
+                    if (scopeTag) scopeTag.textContent = hasPersonalTiers() ? ' (riêng GV này)' : '';
                     sync(context);
                     if (context === 'modal') recalculateSalaryModal(); else calculateSalary();
                 }

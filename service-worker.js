@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v299-msnv-20261208';
+const APP_RELEASE = 'tdt-chamcong-v300-ix-person-20261208';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -60,10 +60,10 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/db-service.js?v=20261208-msnv-v299',
     '/js/meeting-attendance-policy.js?v=20261030-makeup-delete-v1',
     '/js/class-rate-groups.js?v=20261030-makeup-delete-v1',
-    '/js/report.js?v=20261208-msnv-v299',
+    '/js/report.js?v=20261208-ix-person-v300',
     '/js/teacher-attendance-policy.js?v=20261208-ix-new-mode-v298',
-    '/js/teacher-attendance-editor.js?v=20261208-ix-new-mode-v298',
-    '/js/hours-bonus-config.js?v=20261208-ix-new-mode-v298',
+    '/js/teacher-attendance-editor.js?v=20261208-ix-person-v300',
+    '/js/hours-bonus-config.js?v=20261208-ix-person-v300',
     '/js/payroll-review.js?v=20260912-payroll-recall-v1',
     '/js/shift-absence-state.js?v=20261006-sub-dropout-v1',
     '/js/admin-payroll-override.js?v=20261023-late-fix-v1',

@@ -100,6 +100,28 @@ module.exports=async({env,admin,month,record,click,report,snapshot})=>{
  assert.deepEqual(await read(),original,'chỉnh mốc không ghi bảng lương');
  await env.withSecurityRulesDisabled(c=>c.firestore().doc('settings/hours_bonus_policy').delete());
  await admin.evaluate(()=>{HoursBonusConfig._state.data=null;});await open();assert.equal(await val(8),'0');
+ // v300: mốc RIÊNG cho đúng giáo viên này (chị Diễm 08/12) — thắng mốc chung, bỏ được.
+ await admin.click('#teacher-policy-editor [data-hours-edit]');await admin.waitForSelector('.hbc-box');
+ assert.equal(await admin.$eval('.hbc-scope button.on',e=>e.dataset.scope),'common','mặc định là mốc chung');
+ await admin.click('.hbc-scope [data-scope="person"]');
+ assert.equal(await admin.$eval('[data-mode-seg]',e=>e.style.display),'none','mốc riêng không tách chế độ');
+ assert.match(await admin.$eval('[data-scope-hint]',e=>e.textContent),/Người khác không xem được/);
+ await admin.$eval('.hbc-row [data-h]',e=>{e.value='1';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ await admin.$eval('.hbc-row [data-r]',e=>{e.value='2.000';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ await admin.click('.hbc-save');await admin.waitForFunction(()=>!document.querySelector('.hbc-box'));
+ await admin.waitForFunction(()=>document.querySelector('.modal-eval-amount[data-index="8"]').value==='8,000');
+ assert.match(await admin.$eval('#teacher-policy-editor [data-hours-tiers]',e=>e.textContent),/riêng GV này.*từ 1 giờ 2\.000đ\/giờ/);
+ let personDoc,commonDoc;await env.withSecurityRulesDisabled(async c=>{personDoc=(await c.firestore().doc('hours_bonus_people/'+id).get()).data();commonDoc=(await c.firestore().doc('settings/hours_bonus_policy').get()).exists;});
+ assert.equal(personDoc.staffId,id);assert.equal(personDoc.versions[0].from,month);assert.equal(personDoc.versions[0].tiers[0].rate,2000);
+ assert.equal(commonDoc,false,'mốc riêng không đụng mốc chung');
+ assert.deepEqual(await read(),original,'mốc riêng không ghi bảng lương');
+ await admin.click('#teacher-policy-editor [data-hours-edit]');await admin.waitForSelector('.hbc-box');
+ assert.equal(await admin.$eval('.hbc-scope button.on',e=>e.dataset.scope),'person','đang có mốc riêng → mở sẵn tab riêng');
+ await admin.click('[data-act="unset"]');await admin.waitForFunction(()=>!document.querySelector('.hbc-box'));
+ await admin.waitForFunction(()=>document.querySelector('.modal-eval-amount[data-index="8"]').value==='0');
+ assert.doesNotMatch(await admin.$eval('#teacher-policy-editor [data-hours-tiers]',e=>e.textContent),/riêng GV này/);
+ await env.withSecurityRulesDisabled(c=>c.firestore().doc('hours_bonus_people/'+id).delete());
+ await admin.evaluate(id=>{delete HoursBonusConfig._people[id];},id);await open();assert.equal(await val(8),'0');
  await (await admin.$('#teacher-policy-editor')).screenshot({path:require('node:path').join(__dirname,'../scratch/automatic-attendance-new.png')});
  assert.deepEqual(await read(),original,'viewing new-mode calculation never writes salary');
  const fullNet=(await snapshot(admin)).gv.netPay;

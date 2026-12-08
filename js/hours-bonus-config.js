@@ -3,6 +3,8 @@
 // Mỗi lần lưu là một "bản" áp dụng TỪ một tháng: tháng trước đó vẫn tính theo bản cũ, nên
 // đổi mốc không làm sai bảng lương các tháng đã qua. Chưa có bản nào → mốc mặc định.
 // Một mốc: { minHours, rate (đ/giờ), strictlyAbove (true = "trên", false = "từ") }.
+// v300: mốc RIÊNG từng giáo viên ở hours_bonus_people/{staffId} { versions: [{ from, tiers | null }] }
+// (chỉ Admin + chính người đó đọc được). tiers = null nghĩa là "từ tháng này dùng lại mốc chung".
 (function (root) {
     'use strict';
 
@@ -55,7 +57,16 @@
         return picked;
     }
 
-    function tiersFrom(data, mode, monthStr) {
+    // Mốc riêng đang áp dụng cho tháng monthStr, hoặc null (= dùng mốc chung).
+    function personalFrom(personData, monthStr) {
+        var v = versionFor(personData, monthStr);
+        var tiers = v && Array.isArray(v.tiers) ? clean(v.tiers) : [];
+        return tiers.length ? tiers : null;
+    }
+
+    function tiersFrom(data, mode, monthStr, personData) {
+        var own = personalFrom(personData, monthStr);
+        if (own) return own;
         var v = versionFor(data, monthStr);
         var tiers = v && clean(v[mode]);
         return tiers && tiers.length ? tiers : defaults(mode);
@@ -101,7 +112,47 @@
         return state.promise;
     }
 
-    function tiersFor(mode, monthStr) { return tiersFrom(state.data, mode, monthStr); }
+    // Mốc riêng: 1 lần đọc cho mỗi giáo viên được mở trong phiên.
+    var people = {};
+    function loadPerson(staffId, force) {
+        if (!staffId || typeof db === 'undefined') return Promise.resolve(null);
+        if (!force && Object.prototype.hasOwnProperty.call(people, staffId)) return Promise.resolve(people[staffId]);
+        return db.collection('hours_bonus_people').doc(staffId).get()
+            .then(function (snap) { people[staffId] = snap.exists ? snap.data() : null; return people[staffId]; })
+            .catch(function (error) {
+                // Không đọc được (mất mạng / không có quyền): tính theo mốc chung, lần sau đọc lại.
+                console.warn('[IX] Không đọc được mốc riêng:', error);
+                return null;
+            });
+    }
+    function personData(staffId) { return staffId ? people[staffId] || null : null; }
+    function tiersFor(mode, monthStr, staffId) { return tiersFrom(state.data, mode, monthStr, personData(staffId)); }
+    function personalTiers(staffId, monthStr) { return personalFrom(personData(staffId), monthStr); }
+
+    async function savePersonal(staffId, staffName, from, tiers) {
+        if (!staffId) throw new Error('Chưa chọn giáo viên.');
+        if (!/^\d{4}-\d{2}$/.test(from)) throw new Error('Chọn tháng bắt đầu áp dụng.');
+        if (tiers) { var err = validate(tiers); if (err) throw new Error(err); }
+        var ref = db.collection('hours_bonus_people').doc(staffId);
+        var saved = null;
+        await db.runTransaction(async function (tx) {
+            var snap = await tx.get(ref);
+            var list = versionsOf(snap.exists ? snap.data() : {}).map(function (v) { return Object.assign({}, v); });
+            var entry = list.find(function (v) { return v.from === from; });
+            if (!entry) { entry = { from: from }; list.push(entry); }
+            entry.tiers = tiers ? clean(tiers) : null;
+            entry.savedAt = new Date().toISOString();
+            entry.savedBy = localStorage.getItem('currentUserId') || '';
+            entry.savedByName = localStorage.getItem('userFullName') || '';
+            list.sort(function (a, b) { return String(a.from).localeCompare(String(b.from)); });
+            saved = { staffId: staffId, name: String(staffName || ''), versions: list };
+            tx.set(ref, Object.assign({}, saved, { updatedAt: firebase.firestore.FieldValue.serverTimestamp() }));
+        });
+        people[staffId] = saved;
+        return saved;
+    }
+
+    function tiersForCommon(mode, monthStr) { return tiersFrom(state.data, mode, monthStr); }
 
     async function saveVersion(from, mode, tiers) {
         var err = validate(tiers);
@@ -182,12 +233,23 @@
         options = options || {};
         injectStyle();
         var month = /^\d{4}-\d{2}$/.test(options.month || '') ? options.month : new Date().toISOString().slice(0, 7);
+        var staffId = options.staffId || '';
+        var staffName = options.staffName || 'giáo viên này';
         var ui = {
             mode: options.mode === 'old' ? 'old' : 'new',
+            scope: staffId && personalTiers(staffId, month) ? 'person' : 'common',
             from: month,
-            rows: { new: tiersFor('new', month), old: tiersFor('old', month) },
+            rows: null,
             tryHours: 70
         };
+        function rowsFor(from) {
+            return {
+                new: tiersForCommon('new', from), old: tiersForCommon('old', from),
+                person: personalTiers(staffId, from) || tiersForCommon(ui.mode, from)
+            };
+        }
+        ui.rows = rowsFor(month);
+        function key() { return ui.scope === 'person' ? 'person' : ui.mode; }
         var back = document.createElement('div');
         back.className = 'hbc-back';
         back.innerHTML = '' +
@@ -196,7 +258,11 @@
                     '<p>Thưởng = tổng giờ dạy trong tháng × đơn giá của mốc cao nhất đạt được.</p></div>' +
                     '<button type="button" class="hbc-x" data-act="close" aria-label="Đóng">✕</button></div>' +
                 '<div class="hbc-body">' +
-                    '<div class="hbc-seg">' +
+                    (staffId ? '<label class="hbc-lbl">Áp dụng cho</label><div class="hbc-seg hbc-scope">' +
+                        '<button type="button" data-scope="common">Tất cả giáo viên</button>' +
+                        '<button type="button" data-scope="person">Riêng ' + esc(staffName) + '</button>' +
+                    '</div><p class="hbc-hint" data-scope-hint style="margin:-.4rem 0 .8rem"></p>' : '') +
+                    '<div class="hbc-seg" data-mode-seg>' +
                         '<button type="button" data-mode="new">' + MODES.new + '</button>' +
                         '<button type="button" data-mode="old">' + MODES.old + '</button>' +
                     '</div>' +
@@ -207,6 +273,7 @@
                     '<div data-rows></div>' +
                     '<button type="button" class="hbc-add" data-act="add">+ Thêm mốc</button>' +
                     '<div class="hbc-try">Thử: <input type="number" min="0" step="0.5" data-try value="70"> giờ → <b data-try-out></b></div>' +
+                    '<button type="button" class="hbc-add" data-act="unset" style="display:none;border-color:#FCA5A5;background:#FEF2F2;color:#B91C1C">Bỏ mốc riêng — dùng lại mốc chung từ tháng này</button>' +
                     '<div class="hbc-err" data-err></div>' +
                     '<div class="hbc-hist" data-hist></div>' +
                 '</div>' +
@@ -226,7 +293,7 @@
         }
         function renderRows() {
             var box = back.querySelector('[data-rows]');
-            box.innerHTML = ui.rows[ui.mode].map(function (t, i) {
+            box.innerHTML = ui.rows[key()].map(function (t, i) {
                 return '<div class="hbc-row" data-i="' + i + '">' +
                     '<select aria-label="Điều kiện"><option value="from"' + (t.strictlyAbove ? '' : ' selected') + '>Từ</option>' +
                         '<option value="above"' + (t.strictlyAbove ? ' selected' : '') + '>Trên</option></select>' +
@@ -237,7 +304,15 @@
                     '<button type="button" class="hbc-del" data-act="del" data-i="' + i + '" aria-label="Xóa mốc">✕</button>' +
                 '</div>';
             }).join('');
-            back.querySelectorAll('.hbc-seg button').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === ui.mode); });
+            back.querySelectorAll('[data-mode-seg] button').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === ui.mode); });
+            back.querySelectorAll('.hbc-scope button').forEach(function (b) { b.classList.toggle('on', b.dataset.scope === ui.scope); });
+            back.querySelector('[data-mode-seg]').style.display = ui.scope === 'person' ? 'none' : '';
+            var hint = back.querySelector('[data-scope-hint]');
+            if (hint) hint.textContent = ui.scope === 'person'
+                ? 'Chỉ áp dụng cho ' + staffName + ' (thắng mốc chung). Người khác không xem được.'
+                : 'Áp dụng cho mọi giáo viên ' + MODES[ui.mode].toLowerCase() + ', trừ người có mốc riêng.';
+            var unset = back.querySelector('[data-act="unset"]');
+            unset.style.display = ui.scope === 'person' && personalTiers(staffId, ui.from) ? '' : 'none';
             refresh();
         }
         function refresh() {
@@ -247,12 +322,15 @@
             var h = Number(back.querySelector('[data-try]').value) || 0;
             var r = amountFor(tiers, h);
             back.querySelector('[data-try-out]').textContent = fmt(h) + ' giờ × ' + fmt(r.rate) + 'đ = ' + fmt(r.amount) + 'đ';
-            var hist = versionsOf(state.data).slice().reverse().map(function (v) {
-                return '<div><b>Từ ' + esc(monthLabel(v.from)) + '</b>: ' + esc(tierText(v[ui.mode]) || 'mặc định') +
+            var personal = ui.scope === 'person';
+            var hist = versionsOf(personal ? personData(staffId) : state.data).slice().reverse().map(function (v) {
+                var shown = personal ? (Array.isArray(v.tiers) && v.tiers.length ? tierText(v.tiers) : 'dùng lại mốc chung') : (tierText(v[ui.mode]) || 'mặc định');
+                return '<div><b>Từ ' + esc(monthLabel(v.from)) + '</b>: ' + esc(shown) +
                     (v.savedByName ? ' <span style="color:#9CA3AF">— ' + esc(v.savedByName) + (v.savedAt ? ', ' + esc(String(v.savedAt).slice(8, 10) + '/' + String(v.savedAt).slice(5, 7)) : '') + '</span>' : '') + '</div>';
             }).join('');
-            back.querySelector('[data-hist]').innerHTML = '<div style="font-weight:700;color:#6B7280">Lịch sử ' + MODES[ui.mode].toLowerCase() + '</div>' +
-                (hist || '<div>Chưa chỉnh lần nào — đang dùng mốc mặc định: ' + esc(tierText(defaults(ui.mode))) + '.</div>');
+            back.querySelector('[data-hist]').innerHTML = '<div style="font-weight:700;color:#6B7280">Lịch sử ' + (personal ? 'mốc riêng ' + esc(staffName) : MODES[ui.mode].toLowerCase()) + '</div>' +
+                (hist || (personal ? '<div>Chưa có mốc riêng — đang dùng mốc chung.</div>'
+                    : '<div>Chưa chỉnh lần nào — đang dùng mốc mặc định: ' + esc(tierText(defaults(ui.mode))) + '.</div>'));
         }
         function close() { back.remove(); document.removeEventListener('keydown', onKey); }
         function onKey(e) { if (e.key === 'Escape') close(); }
@@ -261,18 +339,20 @@
         back.addEventListener('input', function (e) {
             if (e.target.id === 'hbc-from') {
                 ui.from = e.target.value;
-                ui.rows = { new: tiersFor('new', ui.from), old: tiersFor('old', ui.from) };
+                ui.rows = rowsFor(ui.from);
                 renderRows();
                 return;
             }
-            ui.rows[ui.mode] = readRows();
+            ui.rows[key()] = readRows();
             refresh();
         });
-        back.addEventListener('change', function () { ui.rows[ui.mode] = readRows(); refresh(); });
+        back.addEventListener('change', function (e) { if (e.target.id === 'hbc-from') return; ui.rows[key()] = readRows(); refresh(); });
         back.addEventListener('click', async function (e) {
             if (e.target === back) return close();
             var modeBtn = e.target.closest('[data-mode]');
-            if (modeBtn) { ui.rows[ui.mode] = readRows(); ui.mode = modeBtn.dataset.mode; renderRows(); return; }
+            if (modeBtn) { ui.rows[key()] = readRows(); ui.mode = modeBtn.dataset.mode; renderRows(); return; }
+            var scopeBtn = e.target.closest('[data-scope]');
+            if (scopeBtn) { ui.rows[key()] = readRows(); ui.scope = scopeBtn.dataset.scope; renderRows(); return; }
             var act = e.target.closest('[data-act]');
             if (!act) return;
             if (act.dataset.act === 'close') return close();
@@ -280,13 +360,27 @@
                 var rows = readRows();
                 var last = rows[rows.length - 1];
                 rows.push({ minHours: last ? last.minHours + 10 : 50, rate: last ? last.rate + 1000 : 1000, strictlyAbove: false });
-                ui.rows[ui.mode] = rows; renderRows();
+                ui.rows[key()] = rows; renderRows();
                 var inputs = back.querySelectorAll('[data-h]'); if (inputs.length) inputs[inputs.length - 1].focus();
                 return;
             }
             if (act.dataset.act === 'del') {
                 var list = readRows(); list.splice(Number(act.dataset.i), 1);
-                ui.rows[ui.mode] = list; renderRows(); return;
+                ui.rows[key()] = list; renderRows(); return;
+            }
+            if (act.dataset.act === 'unset') {
+                ui.from = back.querySelector('#hbc-from').value;
+                act.disabled = true;
+                try {
+                    await savePersonal(staffId, staffName, ui.from, null);
+                    close();
+                    if (typeof UIService !== 'undefined' && UIService.toast) UIService.toast('Đã bỏ mốc riêng của ' + staffName + ' từ tháng ' + monthLabel(ui.from) + '.', 'success');
+                    if (typeof options.onSaved === 'function') options.onSaved();
+                } catch (error) {
+                    act.disabled = false;
+                    back.querySelector('[data-err]').textContent = 'Chưa lưu được: ' + (error && error.message || error);
+                }
+                return;
             }
             if (act.dataset.act === 'save') {
                 var tiers = readRows();
@@ -295,10 +389,11 @@
                 ui.from = back.querySelector('#hbc-from').value;
                 act.disabled = true; act.textContent = 'Đang lưu...';
                 try {
-                    await saveVersion(ui.from, ui.mode, tiers);
+                    if (ui.scope === 'person') await savePersonal(staffId, staffName, ui.from, tiers);
+                    else await saveVersion(ui.from, ui.mode, tiers);
                     close();
                     if (typeof UIService !== 'undefined' && UIService.toast) {
-                        UIService.toast('Đã lưu mốc IX ' + MODES[ui.mode].toLowerCase() + ' từ tháng ' + monthLabel(ui.from) + '.', 'success');
+                        UIService.toast('Đã lưu mốc IX ' + (ui.scope === 'person' ? 'riêng ' + staffName : MODES[ui.mode].toLowerCase()) + ' từ tháng ' + monthLabel(ui.from) + '.', 'success');
                     }
                     if (typeof options.onSaved === 'function') options.onSaved();
                 } catch (error) {
@@ -312,7 +407,8 @@
     }
 
     var api = {
-        DOC: DOC, load: load, tiersFor: tiersFor, openEditor: openEditor, saveVersion: saveVersion,
+        DOC: DOC, load: load, loadPerson: loadPerson, tiersFor: tiersFor, personalTiers: personalTiers, personalFrom: personalFrom,
+        savePersonal: savePersonal, openEditor: openEditor, saveVersion: saveVersion, _people: people,
         tiersFrom: tiersFrom, versionFor: versionFor, validate: validate, clean: clean,
         tierText: tierText, amountFor: amountFor, defaults: defaults, _state: state
     };

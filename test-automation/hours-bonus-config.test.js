@@ -34,4 +34,15 @@ assert.equal(C.tierText(newDefault), 'từ 50 giờ 1.000đ · từ 65 giờ 2.0
 const policy = globalThis.TeacherAttendancePolicy;
 const r = policy.automaticHoursBonus('new', { minutes: 60 * 60 }, { hoursBonusPolicy: { tiers: C.tiersFrom(data, 'new', '2027-01') } });
 assert.equal(r.amount, 72000);
+// v300: mốc riêng từng GV thắng mốc chung; tiers null = dùng lại mốc chung.
+const person = { versions: [ { from: '2027-01', tiers: [{ minHours: 30, rate: 2500 }] }, { from: '2027-03', tiers: null } ] };
+assert.equal(C.personalFrom(person, '2026-12'), null, 'trước mốc riêng → chung');
+assert.equal(C.personalFrom(person, '2027-02')[0].rate, 2500);
+assert.equal(C.personalFrom(person, '2027-04'), null, 'đã bỏ mốc riêng');
+assert.equal(C.tiersFrom(data, 'new', '2027-02', person)[0].minHours, 30, 'riêng thắng chung');
+assert.equal(C.tiersFrom(data, 'new', '2027-04', person)[0].minHours, 40, 'bỏ riêng → về chung');
+assert.equal(C.tiersFrom(data, 'old', '2027-02', person)[0].rate, 2500, 'mốc riêng dùng cho cả 2 chế độ');
+C._people['gv-1'] = person;
+assert.equal(C.tiersFor('new', '2027-02', 'gv-1')[0].rate, 2500);
+assert.equal(C.personalTiers('gv-2', '2027-02'), null);
 console.log('hours-bonus-config: versions by month, validation, defaults and amounts passed');

@@ -36,6 +36,19 @@ const denied = promise => assert.rejects(promise, { code: 'permission-denied' })
         // Không làm hỏng quyền cũ: trợ lý vẫn sửa settings/system.
         await as('hb-assistant').collection('settings').doc('system').set({ receptionistShifts: [1] });
         await as('hb-reception').collection('settings').doc('system').update({ receptionistShifts: [2] });
+        // v300: mốc riêng từng giáo viên — Admin ghi, chỉ Admin + chính người đó đọc.
+        const own = db => db.collection('hours_bonus_people').doc('hb-teacher');
+        const p1 = { staffId: 'hb-teacher', name: 'Fixture', versions: [{ from: '2026-12', tiers: [{ minHours: 30, rate: 2500, strictlyAbove: false }] }] };
+        await denied(own(as('hb-assistant')).set(p1));
+        await denied(own(as('hb-teacher')).set(p1));
+        await own(as('hb-admin')).set(p1);
+        await own(as('hb-admin')).set({ ...p1, versions: [...p1.versions, { from: '2027-01', tiers: null }] });
+        await denied(own(as('hb-admin')).set({ ...p1, staffId: 'someone-else' }));
+        await denied(own(as('hb-admin')).set({ ...p1, extra: 1 }));
+        await denied(own(as('hb-admin')).delete());
+        assert.equal((await own(as('hb-teacher')).get()).data().versions.length, 2, 'giáo viên xem được mốc của mình');
+        await denied(own(as('hb-reception')).get());
+        await denied(as('hb-teacher').collection('hours_bonus_people').doc('hb-reception').get());
         console.log('hours-bonus-policy rules tests passed');
     } finally {
         await env.cleanup();

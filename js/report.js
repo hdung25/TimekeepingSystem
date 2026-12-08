@@ -4960,7 +4960,7 @@ async function loadSalarySettings(isCurrent = null) {
     if (['old', 'new'].includes(loadedTeachingMode) && (roleKey === 'giao_vien' || hasTeaching)) {
         try {
             // Mốc IX chỉnh trong app (v298): 1 lần đọc mỗi phiên, phải có trước khi tính lương.
-            if (window.HoursBonusConfig) await window.HoursBonusConfig.load();
+            if (window.HoursBonusConfig) await Promise.all([window.HoursBonusConfig.load(), window.HoursBonusConfig.loadPerson(staffId)]);
             window.currentMeetingPayrollSummary = await loadMeetingPayrollSummary(staffId, monthStr, window.currentUserContext);
             if (!canCommit()) return;
             if (loadedTeachingMode === 'new') {
@@ -8297,7 +8297,7 @@ async function populateModalCurrentTab() {
     let meetingPayrollSummary = null;
     if (window.modalActiveRole !== 'tiep-tan' && ['old', 'new'].includes(window.currentUserContext?.teachingMode)) {
         try {
-            if (window.HoursBonusConfig) await window.HoursBonusConfig.load();
+            if (window.HoursBonusConfig) await Promise.all([window.HoursBonusConfig.load(), window.HoursBonusConfig.loadPerson(staffId)]);
             meetingPayrollSummary = await loadMeetingPayrollSummary(staffId, monthStr, window.currentUserContext);
             if (window.currentUserContext?.teachingMode === 'new' && window.currentMeetingHistory?.scope !== window.currentReportScope) {
                 window.currentMeetingHistory = await loadMeetingStateHistory(staffId, monthStr, window.currentUserContext, window.currentReportScope);

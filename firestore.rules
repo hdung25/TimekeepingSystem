@@ -1056,6 +1056,17 @@ service cloud.firestore {
 
     // Core assistants retain the existing settings-page workflow. A reception
     // assistant may update only reception shift hours in the system document.
+    // Mốc thưởng IX riêng từng giáo viên (v300): chỉ Admin + chính người đó đọc, Admin sửa.
+    match /hours_bonus_people/{staffId} {
+      allow read: if isAuthenticated() && (isAdmin() || ownsStaffId(staffId));
+      allow create, update: if isAuthenticated() && isAdmin()
+        && request.resource.data.get('staffId', '') == staffId
+        && request.resource.data.keys().hasOnly(['staffId', 'name', 'versions', 'updatedAt'])
+        && request.resource.data.versions is list
+        && request.resource.data.versions.size() <= 120;
+      allow delete: if false;
+    }
+
     match /settings/{docId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && (
