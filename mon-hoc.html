@@ -260,6 +260,80 @@
             .mh-sheet.open { align-items: flex-end; padding: 0; }
             .mh-sheet-box { max-width: none; border-radius: var(--radius-xl) var(--radius-xl) 0 0; max-height: 92vh; }
             .mh-sheet-foot { padding-bottom: calc(0.9rem + env(safe-area-inset-bottom)); }
+            .mh-item .mh-icon-btn { width: 32px; }
+        }
+
+        /* v297: Ngừng dạy + bảng Thống kê lịch & công theo môn */
+        .mh-btn-sm { padding: 0.42rem 0.75rem; font-size: 0.8rem; border-radius: 9px; }
+        .mh-btn-sm svg { width: 14px; height: 14px; }
+        .mh-btn[disabled] { opacity: .45; cursor: not-allowed; }
+        .mh-badge-stopped { background: #F3F4F6; color: #6B7280; }
+        .mh-item-stopped { cursor: default; background: #FAFAFA; }
+        .mh-item-stopped .mh-item-label { color: #6B7280; }
+        .mh-item-stopped .mh-row-actions { display: flex; align-items: center; gap: 0.25rem; }
+        .mh-usage-box { max-width: 1080px; max-height: 92vh; }
+        .mh-usage-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+                          padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border-color); background: #FAFAFA; }
+        .mh-usage-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; flex: 1 1 420px; }
+        .mh-usage-chips .mh-chip { padding: 0.4rem 0.75rem; }
+        .mh-usage-chips .mh-chip b { margin-left: 3px; }
+        .mh-usage-chips .mh-use-chip-scheduled.active { background: #B45309; border-color: #B45309; }
+        .mh-usage-chips .mh-use-chip-recent.active { background: #2563EB; border-color: #2563EB; }
+        .mh-usage-chips .mh-use-chip-idle.active { background: #4B5563; border-color: #4B5563; }
+        .mh-usage-chips .mh-use-chip-stopped.active { background: #6B7280; border-color: #6B7280; }
+        .mh-usage-search { display: flex; gap: 0.4rem; align-items: center; flex: 0 1 300px; }
+        .mh-usage-search .mh-input { padding: 0.5rem 0.75rem; font-size: 0.88rem; }
+        #mh-usage-body { padding: 0.75rem 1.25rem 1.25rem; }
+        .mh-use-head, .mh-use-main { display: grid; gap: 0.75rem; align-items: center;
+            grid-template-columns: minmax(170px, 1.35fr) minmax(150px, 1.25fr) minmax(130px, 1fr) minmax(140px, 1.3fr) 118px; }
+        .mh-use-head { padding: 0 0.85rem 0.4rem; font-size: 0.7rem; font-weight: 700; color: #6B7280;
+                       text-transform: uppercase; letter-spacing: .6px; }
+        .mh-use-row { border: 1px solid var(--border-color); border-left: 4px solid #D1D5DB; border-radius: 10px;
+                      margin-bottom: 0.45rem; background: var(--bg-surface); }
+        .mh-use-row.busy { border-left-color: #F59E0B; }
+        .mh-use-row.recent { border-left-color: #3B82F6; }
+        .mh-use-row.stopped { background: #FAFAFA; }
+        .mh-use-row.open { box-shadow: 0 6px 18px rgba(0,0,0,.07); }
+        .mh-use-main { padding: 0.65rem 0.85rem; cursor: pointer; font-size: 0.85rem; line-height: 1.4; }
+        .mh-use-main:hover { background: #F9FAFB; border-radius: 10px; }
+        .mh-use-name { display: flex; gap: 0.55rem; align-items: flex-start; min-width: 0; }
+        .mh-use-name .mh-dot { margin-top: 4px; }
+        .mh-use-lbl { display: none; }
+        .mh-use-muted { color: var(--text-muted); font-size: 0.78rem; }
+        .mh-use-repeat { display: inline-block; margin-top: 2px; font-size: 0.74rem; font-weight: 600; color: #B45309; }
+        .mh-use-state { display: flex; align-items: center; justify-content: flex-end; gap: 0.3rem; }
+        .mh-use-pill { padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; white-space: nowrap;
+                       background: #F3F4F6; color: #4B5563; }
+        .mh-use-pill.busy { background: #FEF3C7; color: #B45309; }
+        .mh-use-pill.recent { background: #DBEAFE; color: #1D4ED8; }
+        .mh-use-row.open .mh-caret { transform: rotate(180deg); }
+        .mh-use-detail { padding: 0.2rem 0.85rem 0.85rem; border-top: 1px dashed var(--border-color); font-size: 0.84rem; }
+        .mh-use-advice { margin: 0.65rem 0; padding: 0.55rem 0.75rem; border-radius: 9px; background: #F0FDF4; color: #166534; }
+        .mh-use-row.busy .mh-use-advice { background: #FFFBEB; color: #92400E; }
+        .mh-use-sec { margin: 0.7rem 0 0.35rem; font-size: 0.72rem; font-weight: 700; color: #6B7280;
+                      text-transform: uppercase; letter-spacing: .5px; }
+        .mh-use-table { display: grid; gap: 2px; }
+        .mh-use-tr { display: grid; gap: 0.6rem; align-items: center; padding: 0.35rem 0.55rem; border-radius: 7px;
+                     background: #F9FAFB; grid-template-columns: 96px 130px 130px minmax(0, 1fr) 70px; }
+        .mh-use-tr a { color: var(--primary-color); font-weight: 600; text-decoration: none; text-align: right; }
+        .mh-use-line { margin-top: 0.5rem; }
+        .mh-use-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }
+        .mh-use-empty { padding: 2rem 1rem; text-align: center; color: var(--text-muted); }
+        @media (max-width: 860px) {
+            .mh-use-head { display: none; }
+            .mh-use-main { grid-template-columns: 1fr 1fr; gap: 0.45rem 0.75rem; }
+            .mh-use-name { grid-column: 1 / -1; padding-right: 110px; position: relative; }
+            .mh-use-state { position: absolute; }
+            .mh-use-main { position: relative; align-items: start; }
+            .mh-use-state { top: 0.65rem; right: 0.85rem; }
+            .mh-use-lbl { display: block; font-size: 0.66rem; font-weight: 700; color: #9CA3AF;
+                          text-transform: uppercase; letter-spacing: .5px; }
+            .mh-use-tr { grid-template-columns: 1fr auto; gap: 0.15rem 0.6rem; }
+            .mh-use-tr > span:nth-child(n+2) { grid-column: 1; font-size: 0.8rem; color: #4B5563; }
+            .mh-use-tr > a { grid-column: 2; grid-row: 1; }
+            .mh-usage-tools { padding: 0.6rem 0.85rem; }
+            #mh-usage-body { padding: 0.6rem 0.7rem 1rem; }
+            .mh-usage-search { flex: 1 1 100%; }
         }
         .mh-item-report { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; color: #047857;
             font-size: .75rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -325,6 +399,12 @@
                     <input type="text" id="mh-search-input" placeholder="Tìm môn hoặc nhóm..." oninput="MonHoc.setSearch(this.value)">
                 </div>
                 <div class="mh-actions">
+                    <button class="mh-btn mh-btn-ghost" onclick="MonHoc.openUsage()" title="Xem môn nào còn lịch, còn công, giáo viên nào đang dạy — trước khi Ngừng dạy / Xóa">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line>
+                        </svg>
+                        Thống kê lịch
+                    </button>
                     <button class="mh-btn mh-btn-ghost" onclick="MonHoc.openSheet('group')">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"></path>
@@ -454,10 +534,32 @@
     </div>
 </div>
 
-<script src="js/ui-service.js?v=20260912-schedule-blank-guard-v1"></script><script src="js/search-keynav.js?v=20261111-in-shift-request-v1"></script>
+<!-- v297: Thống kê lịch & công theo môn -->
+<div class="mh-sheet" id="mh-usage-sheet">
+    <div class="mh-sheet-box mh-usage-box">
+        <div class="mh-sheet-head">
+            <div>
+                <h2>Thống kê lịch &amp; công theo môn</h2>
+                <p id="mh-usage-sub">Đang tải...</p>
+            </div>
+            <button class="mh-sheet-close" onclick="MonHoc.closeUsage()" aria-label="Đóng">✕</button>
+        </div>
+        <div class="mh-usage-tools">
+            <div class="mh-usage-chips" id="mh-usage-chips"></div>
+            <div class="mh-usage-search">
+                <input type="text" class="mh-input" id="mh-usage-search" placeholder="Tìm môn, nhóm, giáo viên..." oninput="MonHoc.setUsageSearch(this.value)">
+                <button class="mh-btn mh-btn-ghost mh-btn-sm" onclick="MonHoc.openUsage(true)" title="Đọc lại lịch và công mới nhất">Tải lại</button>
+            </div>
+        </div>
+        <div class="mh-sheet-body" id="mh-usage-body"></div>
+    </div>
+</div>
+
+<script src="js/ui-service.js?v=20260912-schedule-blank-guard-v1"></script><script src="js/search-keynav.js?v=20261208-subject-stop-v297"></script>
 <script src="js/early10.js?v=20261023-late-fix-v1"></script>
 <script src="js/main.js?v=20261130-cost-v1"></script>
-<script src="js/mon-hoc.js?v=20261106-partner-schools-v1"></script>
+<script src="js/subject-usage.js?v=20261208-subject-stop-v297"></script>
+<script src="js/mon-hoc.js?v=20261208-subject-stop-v297"></script>
 <script>if ("serviceWorker" in navigator) { navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" }) }</script>
 <script>
     document.addEventListener("DOMContentLoaded", function () {

@@ -1388,7 +1388,9 @@ async function loadSubjectListForSchedule() {
             dl.id = 'subject-list';
             document.body.appendChild(dl);
         }
-        dl.innerHTML = subjects.map(s => {
+        // v297: môn "Ngừng dạy" không gợi ý khi xếp ca mới, nhưng vẫn nằm trong
+        // _subjectList để ca cũ / ca đã xếp tra được mã, màu và tên như trước.
+        dl.innerHTML = subjects.filter(s => s.inactive !== true).map(s => {
             const name = scheduleEscapeAttr(s.name || '');
             return `<option value="${name}" data-id="${scheduleEscapeAttr(s.id || '')}">`;
         }).join('');

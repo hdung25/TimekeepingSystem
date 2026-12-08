@@ -9,6 +9,9 @@
     'use strict';
 
     var NO_GROUP = '__none__';
+    // v297: môn "Ngừng dạy" (inactive: true) vẫn nằm trong danh mục để lịch, công, đơn giá
+    // và phiếu lương cũ tra được tên/mã — chỉ ẩn khỏi cây môn và ô chọn khi xếp ca mới.
+    var STOPPED = '__stopped__';
 
     // Only the primary admin edits subjects. Senior assistants and reception open
     // this page read-only to reach "Bảng công nhóm · Xuất Excel" (v261).
@@ -24,7 +27,7 @@
         subjects: [],
         search: '',
         filter: 'all',
-        collapsed: {},
+        collapsed: { '__stopped__': true },
         sheetType: 'subject',
         early10: false,
         loaded: false,
@@ -59,6 +62,7 @@
     }
 
     function isGroup(subject) { return subject.isGroup === true; }
+    function isStopped(subject) { return !!subject && !isGroup(subject) && subject.inactive === true; }
     function isRestrictedEarly10Subject(subject) {
         return !!(window.Early10 && Early10.isEarly10RestrictedSubject &&
             Early10.isEarly10RestrictedSubject(subject));
@@ -127,7 +131,7 @@
     }
 
     function getChildren(groupId) {
-        return getChildNodes(groupId).filter(function (subject) { return !isGroup(subject); });
+        return getChildNodes(groupId).filter(function (subject) { return !isGroup(subject) && !isStopped(subject); });
     }
 
     function getDescendantLeaves(groupId, seen) {
@@ -138,7 +142,7 @@
         var leaves = [];
         getChildNodes(groupId).forEach(function (child) {
             if (isGroup(child)) leaves = leaves.concat(getDescendantLeaves(child.id, visited));
-            else leaves.push(child);
+            else if (!isStopped(child)) leaves.push(child);
         });
         return leaves.sort(byName);
     }
@@ -153,7 +157,7 @@
         var groupIds = {};
         getGroups().forEach(function (g) { groupIds[String(g.id)] = true; });
         return state.subjects.filter(function (s) {
-            if (isGroup(s)) return false;
+            if (isGroup(s) || isStopped(s)) return false;
             var parent = String(s.parentId || '');
             // Nhóm cha đã bị xóa → trả môn về mục "chưa xếp nhóm" thay vì làm nó biến mất.
             return !parent || !groupIds[parent];
@@ -197,12 +201,12 @@
     function selectedIds() {
         // Lọc theo danh sách môn hiện có để id của môn vừa bị xóa không còn treo lại.
         return state.subjects
-            .filter(function (s) { return !isGroup(s) && isSelected(s.id); })
+            .filter(function (s) { return !isGroup(s) && !isStopped(s) && isSelected(s.id); })
             .map(function (s) { return String(s.id); });
     }
 
     function selectedSubjects() {
-        return state.subjects.filter(function (s) { return !isGroup(s) && isSelected(s.id); });
+        return state.subjects.filter(function (s) { return !isGroup(s) && !isStopped(s) && isSelected(s.id); });
     }
 
     function checkbox(id, checked, mixed) {
@@ -257,9 +261,35 @@
                         'onclick="MonHoc.quickToggleEarly10(\'' + esc(subject.id) + '\')">' + icon('star') + '</button>' +
                     '<button class="mh-icon-btn" title="Chuyển nhóm" onclick="MonHoc.openMove(\'' + esc(subject.id) + '\')">' + icon('folder-input') + '</button>' +
                     '<button class="mh-icon-btn" title="Sửa" onclick="MonHoc.edit(\'' + esc(subject.id) + '\')">' + icon('pencil') + '</button>' +
+                    '<button class="mh-icon-btn" title="Ngừng dạy (ẩn khỏi ô chọn khi xếp lịch, giữ nguyên lịch sử)" onclick="MonHoc.stop(\'' + esc(subject.id) + '\')">' + icon('eye-off') + '</button>' +
                     '<button class="mh-icon-btn danger" title="Xóa" onclick="MonHoc.remove(\'' + esc(subject.id) + '\')">' + icon('trash-2') + '</button>' +
                 '</div>' +
             '</div>';
+    }
+
+    function renderStoppedItem(subject) {
+        var color = subject.color || '#9CA3AF';
+        var path = subject.parentId ? pathForGroup(subject.parentId) : '';
+        return '' +
+            '<div class="mh-item mh-item-stopped">' +
+                '<span class="mh-dot" style="background:' + esc(color) + ';"></span>' +
+                '<div class="mh-item-main">' +
+                    '<div class="mh-item-name"><span class="mh-item-label">' + esc(subject.name) + '</span>' +
+                        '<span class="mh-badge mh-badge-stopped">Đã ngừng</span></div>' +
+                    '<div class="mh-item-note">' + esc(path ? 'Nhóm: ' + path : 'Chưa xếp nhóm') +
+                        (subject.inactiveAt ? ' · ngừng từ ' + esc(formatDay(subject.inactiveAt)) : '') + '</div>' +
+                '</div>' +
+                '<div class="mh-row-actions" onclick="event.stopPropagation()">' +
+                    '<button class="mh-btn mh-btn-ghost mh-btn-sm" onclick="MonHoc.restore(\'' + esc(subject.id) + '\')">' + icon('undo-2', 14) + ' Dùng lại</button>' +
+                    '<button class="mh-icon-btn danger" title="Xóa" onclick="MonHoc.remove(\'' + esc(subject.id) + '\')">' + icon('trash-2') + '</button>' +
+                '</div>' +
+            '</div>';
+    }
+
+    function formatDay(value) {
+        var d = new Date(value);
+        if (isNaN(d.getTime())) return '';
+        return ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + d.getFullYear();
     }
 
     // Ô tick "chọn cả nhóm": tick khi mọi môn ĐANG HIỆN của nhóm đều được chọn,
@@ -424,6 +454,24 @@
             }
         }
 
+        var stopped = state.filter === 'all'
+            ? state.subjects.filter(function (s) { return isStopped(s) && matchesSearch(s); }).sort(byName)
+            : [];
+        if (stopped.length > 0) {
+            html += '' +
+                '<div class="mh-group' + (state.collapsed[STOPPED] ? ' collapsed' : '') + '" id="group-stopped">' +
+                    '<div class="mh-group-head" onclick="MonHoc.toggleGroup(\'' + STOPPED + '\')">' +
+                        '<span class="mh-caret">' + icon('chevron-down', 18) + '</span>' +
+                        '<span class="mh-folder" style="background:#F3F4F6;color:#6B7280;">' + icon('eye-off', 18) + '</span>' +
+                        '<span class="mh-group-title">' +
+                            '<span class="mh-group-name">Đã ngừng dạy</span>' +
+                            '<span class="mh-group-sub">' + stopped.length + ' môn — không hiện khi xếp lịch mới; lịch, công, lương cũ giữ nguyên</span>' +
+                        '</span>' +
+                    '</div>' +
+                    '<div class="mh-group-body"><div class="mh-items">' + stopped.map(renderStoppedItem).join('') + '</div></div>' +
+                '</div>';
+        }
+
         if (!html) {
             html = '' +
                 '<div class="mh-empty">' +
@@ -467,6 +515,8 @@
                         icon('folder-input', 16) + ' Xếp vào nhóm</button>' +
                     '<button class="mh-btn mh-btn-ghost" onclick="MonHoc.bulkEarly10(' + (allOn ? 'false' : 'true') + ')">' +
                         icon('star', 16) + ' ' + (allOn ? 'Tắt sớm 10p' : 'Bật sớm 10p') + '</button>' +
+                    '<button class="mh-btn mh-btn-ghost" onclick="MonHoc.bulkStop()">' +
+                        icon('eye-off', 16) + ' Ngừng dạy</button>' +
                     '<button class="mh-btn mh-btn-danger" onclick="MonHoc.bulkRemove()">' +
                         icon('trash-2', 16) + ' Xóa</button>' +
                     '<button class="mh-btn mh-btn-cancel" onclick="MonHoc.clearSelection()">Bỏ chọn</button>' +
@@ -478,8 +528,8 @@
 
     function renderStats() {
         var groups = getGroups().length;
-        var subjects = state.subjects.filter(function (s) { return !isGroup(s); }).length;
-        var early10 = state.subjects.filter(function (s) { return !isGroup(s) && allowsEarly10(s); }).length;
+        var subjects = state.subjects.filter(function (s) { return !isGroup(s) && !isStopped(s); }).length;
+        var early10 = state.subjects.filter(function (s) { return !isGroup(s) && !isStopped(s) && allowsEarly10(s); }).length;
         var set = function (id, value) {
             var el = document.getElementById(id);
             if (el) el.textContent = value;
@@ -765,18 +815,404 @@
             return;
         }
 
-        if (!await UIService.confirm('Xóa môn "' + subject.name + '"? Hành động này không thể hoàn tác.')) return;
+        var check = await checkDeletable([subject]);
+        if (!check) return;
+        if (check.busy.length) { await offerStopInstead(check.busy, check.usage, [subject]); return; }
+        if (!await UIService.confirm('Xóa môn "<b>' + esc(subject.name) + '</b>"? Hành động này không thể hoàn tác.' +
+            deleteNote())) return;
         try {
             UIService.showLoading('Đang xóa...');
             await DBService.deleteSubject(id);
             UIService.hideLoading();
             UIService.toast('Đã xóa môn học.', 'success');
-            await reload();
+            await afterSubjectWrite();
         } catch (e) {
             UIService.hideLoading();
             UIService.toast('Lỗi: ' + e.message, 'error');
         }
     }
+
+    // --- Ngừng dạy / Dùng lại / kiểm tra trước khi xóa (v297) -----------
+    // Ngừng dạy = inactive: true. Môn vẫn trong danh mục nên mọi lịch, công, đơn giá, phiếu
+    // lương cũ và các ca đã xếp vẫn tra được tên/mã như trước; chỉ ẩn khỏi ô chọn khi xếp
+    // lịch mới và khỏi cây môn (xuống mục "Đã ngừng dạy"). Xóa hẳn chỉ cho môn không còn dùng.
+
+    function findSubject(id) {
+        return state.subjects.find(function (s) { return String(s.id) === String(id); });
+    }
+
+    function usageSubjects() { return state.subjects.filter(function (s) { return !isGroup(s); }); }
+
+    async function loadUsage(force) {
+        if (typeof SubjectUsage === 'undefined') throw new Error('Chưa tải được công cụ thống kê. Hãy tải lại trang.');
+        return SubjectUsage.load({ subjects: usageSubjects(), force: !!force });
+    }
+
+    function usageLines(list, usage) {
+        return list.map(function (s) {
+            var u = usage && usage.bySubject[s.id];
+            var parts = u ? SubjectUsage.describe(u) : [];
+            return '• <b>' + esc(s.name) + '</b>' + (parts.length ? ': ' + esc(parts.join('; ')) : '');
+        }).join('<br>');
+    }
+
+    function deleteNote() {
+        return '<br><br>Đã kiểm tra: môn không còn lịch sắp tới / 5 tuần qua và không có công từ đầu tháng trước. ' +
+            'Công và lương cũ hơn vẫn giữ nguyên, nhưng sau khi xóa sẽ không sửa được công các ngày cũ của môn này. ' +
+            'Nếu chỉ muốn ẩn đi, hãy dùng <b>Ngừng dạy</b>.';
+    }
+
+    // Đọc mới lịch + công. Lỗi mạng → không xóa (thà chặn còn hơn xóa nhầm môn đang dùng).
+    async function checkDeletable(list) {
+        var usage;
+        try {
+            UIService.showLoading('Đang kiểm tra lịch và công...');
+            usage = await loadUsage(true);
+        } catch (e) {
+            UIService.hideLoading();
+            UIService.toast('Chưa kiểm tra được lịch/công nên chưa xóa. Thử lại khi mạng ổn định. (' + esc(e.message) + ')', 'error');
+            return null;
+        }
+        UIService.hideLoading();
+        renderUsage();
+        var busy = list.filter(function (s) {
+            var u = usage.bySubject[s.id];
+            return !u || !u.canDelete;
+        });
+        return { usage: usage, busy: busy };
+    }
+
+    async function offerStopInstead(busy, usage, picked) {
+        var active = busy.filter(function (s) { return !isStopped(s); });
+        var message = '<b>Chưa xóa được</b> vì ' + (busy.length > 1 ? busy.length + ' môn' : 'môn này') + ' vẫn đang dùng:<br>' +
+            usageLines(busy, usage) +
+            '<br><br>Xóa sẽ làm các ca này không ghi / sửa công được và bảng công hiện "Role?".';
+        if (picked.length > busy.length) {
+            message += '<br>Các môn còn lại trong lựa chọn chưa bị xóa.';
+        }
+        if (!active.length) {
+            message += '<br><br>Các môn này đã ở trạng thái Ngừng dạy. Hãy đổi môn trong Lịch dạy trước nếu lớp đã chuyển.';
+            await UIService.confirm(message);
+            return;
+        }
+        message += '<br><br>Bấm <b>Đồng ý</b> để <b>Ngừng dạy</b> ' + (active.length > 1 ? active.length + ' môn này' : 'môn này') +
+            ' thay vì xóa — lịch, công và lương cũ giữ nguyên.';
+        if (!await UIService.confirm(message)) return;
+        await writeStopped(active, true);
+    }
+
+    async function writeStopped(list, stopped) {
+        try {
+            UIService.showLoading(stopped ? 'Đang ngừng dạy...' : 'Đang mở lại...');
+            var at = new Date().toISOString();
+            await DBService.saveSubjectsBatch(list.map(function (s) {
+                return stopped ? { id: s.id, inactive: true, inactiveAt: at } : { id: s.id, inactive: false, inactiveAt: null };
+            }));
+            list.forEach(function (s) { delete state.selected[String(s.id)]; });
+            UIService.hideLoading();
+            UIService.toast(stopped
+                ? 'Đã ngừng dạy ' + (list.length > 1 ? list.length + ' môn' : '"' + esc(list[0].name) + '"') + '. Lịch sử giữ nguyên.'
+                : 'Đã dùng lại "' + esc(list[0].name) + '".', 'success');
+            await afterSubjectWrite();
+        } catch (e) {
+            UIService.hideLoading();
+            UIService.toast('Lỗi: ' + esc(e.message), 'error');
+        }
+    }
+
+    async function stopMany(list) {
+        list = list.filter(function (s) { return s && !isGroup(s) && !isStopped(s); });
+        if (!list.length) return;
+        var usage = null;
+        try {
+            UIService.showLoading('Đang kiểm tra lịch và công...');
+            usage = await loadUsage(false);
+        } catch (e) {
+            usage = null;
+        }
+        UIService.hideLoading();
+        var busy = usage ? list.filter(function (s) {
+            var u = usage.bySubject[s.id];
+            return u && u.status === 'scheduled';
+        }) : [];
+        var names = list.slice(0, 8).map(function (s) { return '<b>' + esc(s.name) + '</b>'; }).join(', ') +
+            (list.length > 8 ? '… (+' + (list.length - 8) + ' môn nữa)' : '');
+        var message = 'Ngừng dạy ' + (list.length > 1 ? list.length + ' môn: ' : 'môn ') + names + '?' +
+            '<br><br>Môn sẽ ẩn khỏi ô chọn khi xếp lịch mới và chuyển xuống mục "Đã ngừng dạy". ' +
+            'Lịch đã xếp, công, đơn giá và phiếu lương cũ giữ nguyên. Có thể bấm "Dùng lại" bất cứ lúc nào.';
+        if (busy.length) {
+            message += '<br><br><b style="color:#B45309">Lưu ý — vẫn còn lịch:</b><br>' + usageLines(busy, usage) +
+                '<br>Các ca này vẫn chấm công bình thường. Nếu lớp đã chuyển sang môn khác, nên đổi môn trong Lịch dạy ' +
+                '(xem nút "Thống kê lịch") để các tuần sau không tự chép môn cũ.';
+        } else if (!usage) {
+            message += '<br><br>(Chưa kiểm tra được lịch do mạng yếu — có thể mở "Thống kê lịch" để xem trước.)';
+        }
+        if (!await UIService.confirm(message)) return;
+        await writeStopped(list, true);
+    }
+
+    function stop(id) { return stopMany([findSubject(id)]); }
+    function bulkStop() { return stopMany(selectedSubjects()); }
+    function restore(id) {
+        var subject = findSubject(id);
+        if (!subject || !isStopped(subject)) return;
+        return writeStopped([subject], false);
+    }
+
+    async function afterSubjectWrite() {
+        state.usage.refreshedForMissing = false;
+        await reload();
+        renderUsage();
+    }
+
+    // --- Bảng "Thống kê lịch & công theo môn" ----------------------------
+
+    var USAGE_FILTERS = [
+        { key: 'scheduled', label: 'Còn lịch' },
+        { key: 'recent', label: 'Mới dùng gần đây' },
+        { key: 'idle', label: 'Không dùng' },
+        { key: 'stopped', label: 'Đã ngừng' },
+        { key: 'all', label: 'Tất cả' }
+    ];
+    var USAGE_STATUS = {
+        scheduled: { label: 'Còn lịch', cls: 'busy' },
+        recent: { label: 'Mới dùng', cls: 'recent' },
+        idle: { label: 'Không dùng', cls: 'idle' }
+    };
+    state.usage = { open: false, data: null, loading: false, error: '', filter: 'all', search: '', expanded: {} };
+
+    async function openUsage(force) {
+        var sheet = document.getElementById('mh-usage-sheet');
+        if (!sheet) return;
+        sheet.classList.add('open');
+        state.usage.open = true;
+        state.usage.loading = true;
+        state.usage.error = '';
+        renderUsage();
+        try {
+            state.usage.data = await loadUsage(force === true);
+        } catch (e) {
+            state.usage.error = e.message || String(e);
+        }
+        state.usage.loading = false;
+        renderUsage();
+    }
+
+    function closeUsage() {
+        var sheet = document.getElementById('mh-usage-sheet');
+        if (sheet) sheet.classList.remove('open');
+        state.usage.open = false;
+    }
+
+    function setUsageFilter(key) { state.usage.filter = key; renderUsage(); }
+    function setUsageSearch(value) { state.usage.search = String(value || '').trim(); renderUsage(); }
+    function toggleUsageRow(id) {
+        state.usage.expanded[id] = !state.usage.expanded[id];
+        renderUsage();
+    }
+
+    function usageRowsData() {
+        var data = state.usage.data;
+        if (!data) return [];
+        // Bảng luôn tính lại theo danh sách môn hiện tại (môn vừa ngừng/dùng lại đổi ngay).
+        if (typeof SubjectUsage !== 'undefined' && state.subjects.length) {
+            var missing = usageSubjects().some(function (s) { return !data.bySubject[s.id]; });
+            if (missing) return null;
+        }
+        return usageSubjects().map(function (s) {
+            return { subject: s, usage: data.bySubject[s.id] };
+        }).filter(function (r) { return r.usage; });
+    }
+
+    function usagePasses(row) {
+        var f = state.usage.filter;
+        if (f === 'stopped' && !isStopped(row.subject)) return false;
+        if (f !== 'all' && f !== 'stopped' && (row.usage.status !== f || isStopped(row.subject))) return false;
+        if (state.usage.search) {
+            var needle = stripTones(state.usage.search).toLowerCase();
+            var path = row.subject.parentId ? pathForGroup(row.subject.parentId) : '';
+            var hay = stripTones((row.subject.name || '') + ' ' + path + ' ' + row.usage.teachers.join(' ')).toLowerCase();
+            if (hay.indexOf(needle) === -1) return false;
+        }
+        return true;
+    }
+
+    function slotLabel(e) {
+        return e.weekday + ' ' + e.branch.toUpperCase();
+    }
+
+    function teacherText(names, max) {
+        if (!names.length) return '<span class="mh-use-muted">—</span>';
+        var shown = names.slice(0, max).map(esc).join(', ');
+        return shown + (names.length > max ? ' <span class="mh-use-muted">+' + (names.length - max) + '</span>' : '');
+    }
+
+    function usageAdvice(row) {
+        var u = row.usage;
+        if (isStopped(row.subject)) {
+            return u.status === 'scheduled'
+                ? 'Môn đã ngừng nhưng vẫn còn lịch — các ca này vẫn chấm công bình thường. Nếu lớp đã chuyển môn, hãy đổi môn trong Lịch dạy.'
+                : 'Môn đã ngừng dạy, không còn hiện khi xếp lịch mới.' + (u.canDelete ? ' Có thể xóa hẳn nếu chắc chắn không cần.' : '');
+        }
+        if (u.status === 'scheduled') {
+            return 'Còn lịch. Nếu lớp đã chuyển sang môn khác: mở từng ngày bên dưới trong Lịch dạy để đổi môn, rồi mới Ngừng dạy. ' +
+                'Ngừng ngay bây giờ thì các ca này vẫn chấm công bình thường, chỉ ẩn môn khỏi ô chọn.';
+        }
+        if (u.status === 'recent') {
+            return 'Không còn lịch sắp tới nhưng mới dùng gần đây (lương có thể chưa chốt). Có thể Ngừng dạy, chưa nên xóa.';
+        }
+        return 'Không có lịch 5 tuần qua / sắp tới và không có công từ đầu tháng trước. Có thể Ngừng dạy hoặc Xóa.';
+    }
+
+    function renderUsageDetail(row) {
+        var u = row.usage, s = row.subject;
+        var html = '<div class="mh-use-detail">';
+        html += '<div class="mh-use-advice">' + esc(usageAdvice(row)) + '</div>';
+        if (u.upcoming.length) {
+            html += '<div class="mh-use-sec">Lịch sắp tới · ' + u.upcoming.length + ' ca</div><div class="mh-use-table">';
+            u.upcoming.slice(0, 40).forEach(function (e) {
+                html += '<div class="mh-use-tr">' +
+                    '<span><b>' + esc(SubjectUsage.niceDate(e.date)) + '</b></span>' +
+                    '<span>' + esc(e.branch.toUpperCase()) + ' · ' + esc(e.sectionLabel) + '</span>' +
+                    '<span>' + esc(e.start + (e.end ? '–' + e.end : '')) + (e.room ? ' · ' + esc(e.room) : '') + '</span>' +
+                    '<span>' + teacherText(e.teachers, 3) + '</span>' +
+                    '<a href="lich-lam.html?date=' + encodeURIComponent(e.date) + '&branch=' + encodeURIComponent(e.branch) +
+                        '" target="_blank" rel="noopener">Mở lịch</a>' +
+                '</div>';
+            });
+            if (u.upcoming.length > 40) html += '<div class="mh-use-muted">… và ' + (u.upcoming.length - 40) + ' ca nữa</div>';
+            html += '</div>';
+        }
+        if (u.repeating.length) {
+            html += '<div class="mh-use-sec">Lặp hằng tuần · các tuần chưa xếp lịch sẽ tự chép ca này</div><div class="mh-use-table">';
+            u.repeating.forEach(function (e) {
+                html += '<div class="mh-use-tr">' +
+                    '<span><b>' + esc(slotLabel(e)) + '</b></span>' +
+                    '<span>' + esc(e.sectionLabel) + ' · ' + esc(e.start + (e.end ? '–' + e.end : '')) + '</span>' +
+                    '<span>' + teacherText(e.teachers, 3) + '</span>' +
+                    '<span class="mh-use-muted">theo lịch ' + esc(SubjectUsage.niceDate(e.date)) + '</span>' +
+                    '<a href="lich-lam.html?date=' + encodeURIComponent(e.date) + '&branch=' + encodeURIComponent(e.branch) +
+                        '" target="_blank" rel="noopener">Mở lịch</a>' +
+                '</div>';
+            });
+            html += '</div>';
+        }
+        if (u.recentDays) {
+            html += '<div class="mh-use-line">Lịch 5 tuần qua: <b>' + u.recentDays + ' ngày</b>, gần nhất ' +
+                esc(SubjectUsage.niceDate(u.lastPastDate)) + '</div>';
+        }
+        var a = u.attendance;
+        if (a.thisMonth + a.prevMonth > 0) {
+            html += '<div class="mh-use-line">Chấm công từ đầu tháng trước: <b>' + (a.thisMonth + a.prevMonth) + ' phiên</b> (' +
+                a.thisMonth + ' tháng này, ' + a.prevMonth + ' tháng trước), gần nhất ' + esc(SubjectUsage.niceDate(a.lastDate)) +
+                ' — ' + teacherText(a.staff, 6) + '</div>';
+        }
+        html += '<div class="mh-use-actions">' +
+            (isStopped(s)
+                ? '<button class="mh-btn mh-btn-ghost mh-btn-sm" onclick="MonHoc.restore(\'' + esc(s.id) + '\')">' + icon('undo-2', 14) + ' Dùng lại</button>'
+                : '<button class="mh-btn mh-btn-ghost mh-btn-sm" onclick="MonHoc.stop(\'' + esc(s.id) + '\')">' + icon('eye-off', 14) + ' Ngừng dạy</button>') +
+            '<button class="mh-btn mh-btn-danger mh-btn-sm"' + (u.canDelete ? '' : ' disabled title="Môn còn đang dùng — chỉ Ngừng dạy được"') +
+                ' onclick="MonHoc.remove(\'' + esc(s.id) + '\')">' + icon('trash-2', 14) + ' Xóa</button>' +
+            '</div>';
+        return html + '</div>';
+    }
+
+    function renderUsageRow(row) {
+        var u = row.usage, s = row.subject;
+        var status = USAGE_STATUS[u.status] || USAGE_STATUS.idle;
+        var open = !!state.usage.expanded[s.id];
+        var path = s.parentId ? pathForGroup(s.parentId) : '';
+        var slots = {};
+        u.repeating.forEach(function (e) { slots[slotLabel(e)] = true; });
+        var slotList = Object.keys(slots);
+        var lich = u.upcoming.length
+            ? '<b>' + u.upcoming.length + ' ca</b> · ' + u.upcomingDays + ' ngày<br><span class="mh-use-muted">gần nhất ' + esc(SubjectUsage.niceDate(u.nextDate)) + '</span>'
+            : (u.recentDays ? '<span class="mh-use-muted">Hết lịch · gần nhất ' + esc(SubjectUsage.niceDate(u.lastPastDate)) + '</span>' : '<span class="mh-use-muted">—</span>');
+        if (slotList.length) {
+            lich += '<br><span class="mh-use-repeat">↻ Lặp: ' + esc(slotList.slice(0, 4).join(', ')) + (slotList.length > 4 ? ' +' + (slotList.length - 4) : '') + '</span>';
+        }
+        var a = u.attendance;
+        var cong = a.thisMonth + a.prevMonth > 0
+            ? '<b>' + a.thisMonth + '</b> tháng này · <b>' + a.prevMonth + '</b> tháng trước<br><span class="mh-use-muted">gần nhất ' + esc(SubjectUsage.niceDate(a.lastDate)) + '</span>'
+            : '<span class="mh-use-muted">—</span>';
+        var teachers = u.teachers.length ? u.teachers : a.staff;
+        return '' +
+            '<div class="mh-use-row ' + status.cls + (open ? ' open' : '') + (isStopped(s) ? ' stopped' : '') + '">' +
+                '<div class="mh-use-main" onclick="MonHoc.toggleUsageRow(\'' + esc(s.id) + '\')">' +
+                    '<div class="mh-use-name">' +
+                        '<span class="mh-dot" style="background:' + esc(s.color || '#059669') + ';"></span>' +
+                        '<span><b>' + esc(s.name) + '</b>' + (isStopped(s) ? ' <span class="mh-badge mh-badge-stopped">Đã ngừng</span>' : '') +
+                        '<br><span class="mh-use-muted">' + esc(path || 'Chưa xếp nhóm') + '</span></span>' +
+                    '</div>' +
+                    '<div class="mh-use-cell"><span class="mh-use-lbl">Lịch</span>' + lich + '</div>' +
+                    '<div class="mh-use-cell"><span class="mh-use-lbl">Công (phiên)</span>' + cong + '</div>' +
+                    '<div class="mh-use-cell"><span class="mh-use-lbl">Giáo viên</span>' + teacherText(teachers, 3) + '</div>' +
+                    '<div class="mh-use-state"><span class="mh-use-pill ' + status.cls + '">' + status.label + '</span>' +
+                        '<span class="mh-caret">' + icon('chevron-down', 16) + '</span></div>' +
+                '</div>' +
+                (open ? renderUsageDetail(row) : '') +
+            '</div>';
+    }
+
+    function renderUsage() {
+        if (!state.usage.open) return;
+        var body = document.getElementById('mh-usage-body');
+        var chips = document.getElementById('mh-usage-chips');
+        var sub = document.getElementById('mh-usage-sub');
+        if (!body) return;
+        if (state.usage.loading && !state.usage.data) {
+            body.innerHTML = '<div class="mh-use-empty">Đang đọc lịch và chấm công…</div>';
+            if (chips) chips.innerHTML = '';
+            return;
+        }
+        if (state.usage.error && !state.usage.data) {
+            body.innerHTML = '<div class="mh-use-empty">Chưa tải được: ' + esc(state.usage.error) +
+                '<br><button class="mh-btn mh-btn-ghost mh-btn-sm" onclick="MonHoc.openUsage(true)">Thử lại</button></div>';
+            return;
+        }
+        var rows = usageRowsData();
+        if (rows === null) {
+            // Có môn mới thêm sau lần đọc: phân tích lại đúng một lần (dữ liệu nhớ 3 phút).
+            if (!state.usage.loading && !state.usage.refreshedForMissing) {
+                state.usage.refreshedForMissing = true;
+                openUsage(false);
+                return;
+            }
+            rows = usageSubjects().map(function (s) {
+                return { subject: s, usage: state.usage.data.bySubject[s.id] };
+            }).filter(function (r) { return r.usage; });
+        }
+        var data = state.usage.data;
+        if (sub) {
+            sub.textContent = 'Lịch từ ' + SubjectUsage.shortDate(data.recentFrom) + ' đến hết lịch đã xếp · công từ ' +
+                SubjectUsage.shortDate(data.attendanceFrom) + ' · cập nhật ' +
+                ('0' + data.loadedAt.getHours()).slice(-2) + ':' + ('0' + data.loadedAt.getMinutes()).slice(-2) +
+                (state.usage.loading ? ' · đang tải lại…' : '');
+        }
+        var counts = { all: rows.length, stopped: 0, scheduled: 0, recent: 0, idle: 0 };
+        rows.forEach(function (r) {
+            if (isStopped(r.subject)) counts.stopped++;
+            else counts[r.usage.status]++;
+        });
+        if (chips) {
+            chips.innerHTML = USAGE_FILTERS.map(function (f) {
+                return '<button class="mh-chip mh-use-chip-' + f.key + (state.usage.filter === f.key ? ' active' : '') + '"' +
+                    ' onclick="MonHoc.setUsageFilter(\'' + f.key + '\')">' + f.label + ' <b>' + counts[f.key] + '</b></button>';
+            }).join('');
+        }
+        var rank = { scheduled: 0, recent: 1, idle: 2 };
+        var shown = rows.filter(usagePasses).sort(function (a, b) {
+            var sa = isStopped(a.subject) ? 3 : rank[a.usage.status];
+            var sb = isStopped(b.subject) ? 3 : rank[b.usage.status];
+            return sa - sb || byName(a.subject, b.subject);
+        });
+        body.innerHTML = shown.length
+            ? '<div class="mh-use-head"><span>Môn</span><span>Lịch</span><span>Công (phiên)</span><span>Giáo viên</span><span>Trạng thái</span></div>' +
+              shown.map(renderUsageRow).join('')
+            : '<div class="mh-use-empty">Không có môn nào trong mục này.</div>';
+        if (window.lucide) window.lucide.createIcons({ root: body });
+    }
+
 
     async function quickToggleEarly10(id) {
         var subject = state.subjects.find(function (s) { return s.id === id; });
@@ -926,8 +1362,11 @@
         if (picked.length === 0) return;
         var names = picked.slice(0, 8).map(function (s) { return s.name; }).join(', ');
         if (picked.length > 8) names += '… (+' + (picked.length - 8) + ' môn nữa)';
+        var check = await checkDeletable(picked);
+        if (!check) return;
+        if (check.busy.length) { await offerStopInstead(check.busy, check.usage, picked); return; }
         if (!await UIService.confirm(
-            'Xóa ' + picked.length + ' môn?\n\n' + names + '\n\nHành động này không thể hoàn tác.'
+            'Xóa ' + picked.length + ' môn?<br><br>' + esc(names) + '<br><br>Hành động này không thể hoàn tác.' + deleteNote()
         )) return;
         try {
             UIService.showLoading('Đang xóa...');
@@ -935,7 +1374,7 @@
             UIService.hideLoading();
             UIService.toast('Đã xóa ' + picked.length + ' môn.', 'success');
             state.selected = {};
-            await reload();
+            await afterSubjectWrite();
         } catch (e) {
             UIService.hideLoading();
             UIService.toast('Lỗi: ' + e.message, 'error');
@@ -1100,6 +1539,14 @@
         clearSelection: clearSelection,
         bulkEarly10: bulkEarly10,
         bulkRemove: bulkRemove,
+        stop: stop,
+        bulkStop: bulkStop,
+        restore: restore,
+        openUsage: openUsage,
+        closeUsage: closeUsage,
+        setUsageFilter: setUsageFilter,
+        setUsageSearch: setUsageSearch,
+        toggleUsageRow: toggleUsageRow,
         setSearch: setSearch,
         setFilter: setFilter,
         toggleGroup: toggleGroup,
@@ -1110,7 +1557,7 @@
     if (!CAN_EDIT) {
         ['openSheet', 'save', 'edit', 'openChildGroup', 'remove', 'quickToggleEarly10', 'toggleGroupEarly10',
             'applyGroupEarly10', 'openMove', 'openBulkMove', 'confirmMove', 'toggleSelect', 'toggleScope',
-            'bulkEarly10', 'bulkRemove', 'toggleEarly10'].forEach(function (name) {
+            'bulkEarly10', 'bulkRemove', 'toggleEarly10', 'stop', 'bulkStop', 'restore', 'openUsage'].forEach(function (name) {
             window.MonHoc[name] = function () { return false; };
         });
     }
@@ -1131,7 +1578,7 @@
         previewColor();
 
         // Bấm ra ngoài để đóng
-        ['mh-sheet', 'mh-move-sheet'].forEach(function (id) {
+        ['mh-sheet', 'mh-move-sheet', 'mh-usage-sheet'].forEach(function (id) {
             var sheet = document.getElementById(id);
             if (sheet) {
                 sheet.addEventListener('click', function (e) {
@@ -1141,11 +1588,11 @@
         });
         document.addEventListener('keydown', function (e) {
             if (e.key !== 'Escape') return;
-            var sheetOpen = ['mh-sheet', 'mh-move-sheet'].some(function (id) {
+            var sheetOpen = ['mh-sheet', 'mh-move-sheet', 'mh-usage-sheet'].some(function (id) {
                 var el = document.getElementById(id);
                 return el && el.classList.contains('open');
             });
-            if (sheetOpen) { closeSheet(); closeMove(); return; }
+            if (sheetOpen) { closeSheet(); closeMove(); closeUsage(); return; }
             // Không có ô nào đang mở → Esc là "bỏ tick hết", khỏi phải bấm từng môn.
             if (selectedIds().length > 0) clearSelection();
         });

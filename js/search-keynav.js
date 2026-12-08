@@ -31,6 +31,8 @@
         { input: '[data-action="roster-search"]', item: '.teacher-roster-item', pick: 'input:not(:disabled)',
             listOf: input => $(`[data-roster-list="${input.dataset.kind === 'substitute' ? 'substitute' : 'main'}"]`) },
         { input: '#mh-search-input', list: '#mh-tree', item: '.mh-item' },
+        // Môn Học → Thống kê lịch & công (v297): Enter mở/gập chi tiết môn đang sáng.
+        { input: '#mh-usage-search', list: '#mh-usage-body', item: '.mh-use-row', pick: '.mh-use-main' },
         { input: '#pa-search', list: '#pa-results', item: '#pa-body tr, .pa-ci', pick: '.pa-adjust' },
         { input: '#ns-search-input', list: '#ns-list', item: '.ns-card', pick: '.ns-pick' },
         { input: '#f-q', list: '#rows', item: '.row' },

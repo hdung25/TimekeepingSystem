@@ -2,7 +2,7 @@
 // Install the new cache without interrupting
 // old clients that may currently be recording attendance or saving payroll.
 // Mã bản phát hành (đổi mỗi lần deploy) — dùng để nhận ra bản mới và báo cho các tab đang mở.
-const APP_RELEASE = 'tdt-chamcong-v296-lucide-lite-20261208';
+const APP_RELEASE = 'tdt-chamcong-v297-subject-stop-20261208';
 // TÊN KHO ĐỆM CỐ ĐỊNH: trước đây mỗi bản phát hành tạo kho mới và xoá kho cũ, nên mọi người
 // phải tải lại TOÀN BỘ ~1,5MB sau mỗi lần cập nhật dù chỉ đổi một file. Nay giữ một kho duy
 // nhất: file nào có ?v= không đổi thì dùng lại, chỉ tải file thật sự mới.
@@ -73,15 +73,16 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/schedule-attendance-admin.js?v=20260906-early10-recovery-v1',
     '/js/payroll-automation.js?v=20260809-payroll-safety-v1',
     '/js/subject-rate-policy.js?v=20260809-subject-rate-v1',
-    '/js/mon-hoc.js?v=20261106-partner-schools-v1',
-    '/js/personnel.js?v=20261102-senior-roles-v1',
+    '/js/mon-hoc.js?v=20261208-subject-stop-v297',
+    '/js/subject-usage.js?v=20261208-subject-stop-v297',
+    '/js/personnel.js?v=20261208-subject-stop-v297',
     '/js/staff-code-order.js?v=20261108-staff-order-v1',
     '/js/auth-guard.js?v=20261106-partner-view-v1',
     '/js/auth-helper.js?v=20260906-early10-recovery-v1',
     '/js/chart-service.js?v=20261130-cost-v1',
     '/js/analytics.js?v=20260923-fast-login-v2',
     '/js/note-repair.js?v=20260805-note-owner-fix-v1',
-    '/js/schedule.js?v=20261208-no-copy-week-v292',
+    '/js/schedule.js?v=20261208-subject-stop-v297',
     '/js/center-holidays.js?v=20261207-holidays-v288',
     '/js/schedule-inheritance.js?v=20260929-inherit-v1',
     '/js/schedule-carryover.js?v=20261208-week-sync-v293',
@@ -90,7 +91,7 @@ const STATIC_ASSETS = Array.from(new Set([
     '/js/schedule-sheet.js?v=20261113-sheet-order-v1',
     '/js/staff-notes.js?v=20261003-owner-v3',
     '/css/staff-notes.css?v=20261003-owner-v3',
-    '/js/search-keynav.js?v=20261111-in-shift-request-v1',
+    '/js/search-keynav.js?v=20261208-subject-stop-v297',
     '/js/teacher-shift-state.js?v=20261201-fixed-week-v283',
     '/js/pdf-export.js?v=20261111-tax-blank-v1',
     '/js/receptionist-schedule.js?v=20260926-mobile-ui-v1',

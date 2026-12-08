@@ -953,7 +953,8 @@
                     ? SubjectRatePolicy.normalizeGroupRates(state.subjectRatePolicy.groupRates, subjects)
                     : state.subjectRatePolicy.groupRates || [];
                 // Nhóm môn chỉ là thư mục — không xếp lương cho thư mục.
-                var teachable = subjects.filter(function (s) { return s.isGroup !== true; });
+                // v297: môn đã "Ngừng dạy" không cho thêm dòng lương mới (dòng đã có vẫn giữ).
+                var teachable = subjects.filter(function (s) { return s.isGroup !== true && s.inactive !== true; });
                 var groups = {};
                 subjects.filter(function (s) { return s.isGroup === true; })
                     .forEach(function (g) { groups[String(g.id)] = g.name; });
