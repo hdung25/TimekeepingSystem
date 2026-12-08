@@ -8,11 +8,19 @@
         { minHours: 65, rate: 2000 },
         { minHours: 80, rate: 3000, strictlyAbove: true }
     ];
+    // Chế độ mới (chị Diễm 08/12/2026): từ 50 giờ 1.000, từ 65 giờ 2.000, TỪ 80 giờ 3.000.
+    const DEFAULT_NEW_HOURS_BONUS_TIERS = [
+        { minHours: 50, rate: 1000 },
+        { minHours: 65, rate: 2000 },
+        { minHours: 80, rate: 3000 }
+    ];
+    const defaultHoursBonusTiers = mode => mode === 'new' ? DEFAULT_NEW_HOURS_BONUS_TIERS : DEFAULT_HOURS_BONUS_TIERS;
 
-    function normalizeHoursBonusTiers(settings = {}) {
+    function normalizeHoursBonusTiers(settings = {}, mode = 'old') {
         const policyInput = settings?.teacherAttendancePolicy?.input || settings?.input || {};
         const configured = settings?.hoursBonusPolicy || settings?.hours_bonus || policyInput.hoursBonusPolicy;
-        const rawTiers = Array.isArray(configured?.tiers) ? configured.tiers : DEFAULT_HOURS_BONUS_TIERS;
+        const fallback = defaultHoursBonusTiers(mode);
+        const rawTiers = Array.isArray(configured?.tiers) ? configured.tiers : fallback;
         const tiers = rawTiers.map(tier => ({
             minHours: Number(tier?.minHours ?? tier?.hours ?? tier?.threshold),
             rate: Number(tier?.rate ?? tier?.amount ?? tier?.bonusRate),
@@ -20,14 +28,16 @@
         })).filter(tier => Number.isFinite(tier.minHours) && tier.minHours >= 0 &&
             Number.isFinite(tier.rate) && tier.rate >= 0)
             .sort((a, b) => a.minHours - b.minHours);
-        return tiers.length ? tiers : DEFAULT_HOURS_BONUS_TIERS;
+        return tiers.length ? tiers : fallback;
     }
 
     // Criterion IX is a monthly teaching-hours bonus, separate from criterion I.
     // It is automatic for old-mode teachers unless an already-saved policy explicitly
     // disables it. A manually entered criterion IX row remains authoritative in UI.
-    function automaticHoursBonus(mode, source, settings = {}) {
-        if (mode !== 'old') return null;
+    // v298 (08/12/2026, chị Diễm): chế độ mới cũng có IX, cùng mốc giờ; khi chế độ mới bị
+    // "cắt toàn bộ thưởng" (thử việc / không nhận xét cả tháng / vắng họp 3 tháng) thì IX = 0.
+    function automaticHoursBonus(mode, source, settings = {}, options = {}) {
+        if (mode !== 'old' && mode !== 'new') return null;
         const policyInput = settings?.teacherAttendancePolicy?.input || settings?.input || {};
         const configured = settings?.hoursBonusPolicy || settings?.hours_bonus || policyInput.hoursBonusPolicy;
         // Legacy teacherAttendancePolicy.input.hoursBonus/hourCondition belonged to
@@ -37,19 +47,21 @@
 
         const minutes = number(source?.minutes, 'Số phút');
         const hours = minutes / 60;
-        const tiers = normalizeHoursBonusTiers(settings);
+        const tiers = normalizeHoursBonusTiers(settings, mode);
         let selected = null;
         tiers.forEach(tier => {
             const reached = tier.strictlyAbove ? hours > tier.minHours : hours >= tier.minHours;
             if (reached) selected = tier;
         });
-        const rate = selected?.rate || 0;
+        const cut = mode === 'new' && Array.isArray(options.cut) ? options.cut.filter(Boolean) : [];
+        const rate = cut.length ? 0 : (selected?.rate || 0);
         const amount = Math.round(hours * rate) || 0;
         if (!Number.isSafeInteger(amount)) throw new Error('Số tiền vượt giới hạn hợp lệ.');
         const tierText = tiers.map(tier =>
             (tier.strictlyAbove ? '>' : '≥') + tier.minHours + 'h: ' +
             tier.rate.toLocaleString('vi-VN') + 'đ/h'
         ).join(' · ');
+        const hoursText = hours.toLocaleString('vi-VN', { maximumFractionDigits: 4 });
         return {
             id: 8,
             amount,
@@ -57,9 +69,9 @@
             hours,
             manual: false,
             automatic: hoursBonusVersion,
-            note: 'Thưởng tổng giờ tự động: ' +
-                hours.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) +
-                ' giờ × ' + rate.toLocaleString('vi-VN') + 'đ/giờ; ' + tierText + '.'
+            note: 'Thưởng tổng giờ tự động: ' + (cut.length
+                ? hoursText + ' giờ; cắt thưởng (' + cut.join('; ') + ') = 0đ; ' + tierText + '.'
+                : hoursText + ' giờ × ' + rate.toLocaleString('vi-VN') + 'đ/giờ; ' + tierText + '.')
         };
     }
     // Owner-approved BẢNG LƯƠNG TG!AR4 formula. Keep the exact Excel
@@ -254,6 +266,8 @@
         version,
         hoursBonusVersion,
         DEFAULT_HOURS_BONUS_TIERS,
+        DEFAULT_NEW_HOURS_BONUS_TIERS,
+        defaultHoursBonusTiers,
         calculate,
         sourceFromChips,
         automaticAttendance,

@@ -47,11 +47,50 @@
         const result = newModeResult(settings, context);
         return result ? result.rows.filter(row => row.id !== 0) : [];
     }
-    function getHoursBonusRow(settings = {}) {
-        if (mode() !== 'old') return null;
+    // IX. Số giờ làm: tự động cho cả chế độ cũ và mới (v298). Chế độ mới dùng chung
+    // điều kiện "cắt toàn bộ thưởng" của Bảng cơ cấu lương 1. Số Admin nhập tay vẫn thắng.
+    const reportMonth = () => String(global.currentReportScope || '').split('__')[1] || '';
+    // Mốc IX lấy từ "Chỉnh mốc giờ" (settings/hours_bonus_policy) theo đúng tháng đang tính;
+    // bảng lương nào đã tự mang mốc riêng (hoursBonusPolicy.tiers) thì giữ mốc đó.
+    function hoursTiers(m) {
+        return global.HoursBonusConfig ? global.HoursBonusConfig.tiersFor(m, reportMonth()) : api.defaultHoursBonusTiers(m);
+    }
+    function withHoursTiers(settings = {}) {
+        if (Array.isArray(settings.hoursBonusPolicy?.tiers)) return settings;
+        return { ...settings, hoursBonusPolicy: { ...(settings.hoursBonusPolicy || {}), tiers: hoursTiers(mode()) } };
+    }
+    function getHoursBonusRow(settings = {}, context = '') {
+        if (!['old', 'new'].includes(mode())) return null;
         const saved = (settings.evaluation || []).find(item => Number(item.id) === 8);
         if (saved?.manual === true) return null;
-        return api.automaticHoursBonus(mode(), source(), settings);
+        try {
+            if (mode() === 'new') {
+                const result = newModeResult(settings, context);
+                if (!result) return null;
+                return api.automaticHoursBonus('new', source(), withHoursTiers(settings), { cut: result.cut });
+            }
+            return api.automaticHoursBonus(mode(), source(), withHoursTiers(settings));
+        } catch (_) { return null; }
+    }
+    function tierLine(m) {
+        return hoursTiers(m).map(t => (t.strictlyAbove ? 'trên ' : 'từ ') + t.minHours.toLocaleString('vi-VN') + ' giờ ' +
+            t.rate.toLocaleString('vi-VN') + 'đ/giờ').join(', ');
+    }
+    function hoursTierBar(context, admin) {
+        return '<div data-hours-tiers style="display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin:.5rem 0 0;padding:.45rem .6rem;border-radius:8px;background:#ecfdf5;font-size:.78rem;color:#065f46">' +
+            '<span><b>Mốc IX. Số giờ làm:</b> <span data-hours-tier-text>' + esc(tierLine(mode())) + '</span></span>' +
+            (admin ? '<button type="button" data-hours-edit style="margin-left:auto;border:1px solid #6ee7b7;background:#fff;color:#047857;border-radius:999px;padding:3px 10px;font-weight:700;font-size:.76rem;cursor:pointer">⚙ Chỉnh mốc giờ</button>' : '') +
+            '</div>';
+    }
+    function writeHoursRow(prefix, hoursRow) {
+        const input = document.querySelector('.' + prefix + 'eval-amount[data-index="8"]');
+        if (input && hoursRow) {
+            input.readOnly = true;
+            input.value = formatNumberWithCommas(hoursRow.amount);
+            input.dataset.manualEdited = 'false';
+        }
+        const note = document.querySelector('.' + prefix + 'eval-note[data-index="8"]');
+        if (note && hoursRow && (!note.value || note.value.startsWith('Thưởng tổng giờ tự động:'))) note.value = hoursRow.note;
     }
     function writeRow(prefix, row, writeNote) {
         const input = document.querySelector('.' + prefix + 'eval-amount[data-index="' + row.id + '"]');
@@ -70,7 +109,7 @@
             input.readOnly = !!row;
             if (row) { input.value = formatNumberWithCommas(row.amount); input.dataset.manualEdited = 'false'; }
         }
-        const hoursRow = getHoursBonusRow(editor.settings);
+        const hoursRow = getHoursBonusRow(editor.settings, context);
         const savedHours = (editor.settings.evaluation || []).find(item => Number(item.id) === 8);
         const hoursInput = document.querySelector('.' + prefix + 'eval-amount[data-index="8"]');
         if (hoursInput) {
@@ -107,6 +146,8 @@
         const result = newModeResult(editor.settings, context);
         const panel = document.getElementById(context === 'modal' ? 'teacher-policy-editor' : 'teacher-policy-main');
         if (result) result.rows.forEach(row => writeRow(prefix, row, true));
+        const hoursRow = getHoursBonusRow(editor.settings, context);
+        writeHoursRow(prefix, hoursRow);
         if (!panel) return;
         const stats = source();
         panel.querySelector('[data-attendance-hours]').textContent = (stats.minutes / 60).toLocaleString('vi-VN', {maximumFractionDigits:2}) +
@@ -114,12 +155,18 @@
             ' · đi trễ ' + (stats.lateCount || 0) + ' lần, ' + (stats.lateMinutes || 0) + ' phút.';
         const out = panel.querySelector('[data-new-result]');
         if (!result) { out.innerHTML = '<p style="color:#b91c1c;margin:0">Chưa tính được. Tải lại bảng công.</p>'; return; }
-        const labels = { 0: 'I. Chuyên cần', 1: 'II. Đúng giờ', 2: 'III. Tập trung', 5: 'VI. Nhận xét lớp', 9: 'X. Họp định kỳ' };
-        const total = result.rows.reduce((sum, row) => sum + row.amount, 0);
+        const labels = { 0: 'I. Chuyên cần', 1: 'II. Đúng giờ', 2: 'III. Tập trung', 5: 'VI. Nhận xét lớp', 8: 'IX. Số giờ làm', 9: 'X. Họp định kỳ' };
+        const savedHours = (editor.settings.evaluation || []).find(item => Number(item.id) === 8);
+        const hoursLine = hoursRow
+            ? { id: 8, amount: hoursRow.amount, note: hoursRow.note.replace('Thưởng tổng giờ tự động: ', '') }
+            : savedHours?.manual === true ? { id: 8, amount: Number(savedHours.amount) || 0, note: 'Admin nhập tay ở bảng tiêu chí.' } : null;
+        const shownRows = result.rows.slice();
+        if (hoursLine) shownRows.splice(shownRows.findIndex(row => row.id > 8) === -1 ? shownRows.length : shownRows.findIndex(row => row.id > 8), 0, hoursLine);
+        const total = shownRows.reduce((sum, row) => sum + row.amount, 0);
         const meetingNote = !result.meeting ? '<div style="color:#9a3412">X. Họp: chưa đủ dữ liệu điểm danh tháng này, nhập tay nếu cần.</div>'
             : !result.meeting.historyKnown ? '<div style="color:#9a3412">Chưa kiểm tra được chuỗi vắng họp 3 tháng (thiếu dữ liệu tháng trước).</div>' : '';
         out.innerHTML = (result.cut.length ? `<div style="padding:6px 8px;margin-bottom:6px;border-radius:6px;background:#fef2f2;color:#b91c1c;font-weight:600">Cắt toàn bộ thưởng: ${esc(result.cut.join('; '))}</div>` : '') +
-            '<table style="width:100%;border-collapse:collapse;font-size:.8rem">' + result.rows.map(row =>
+            '<table style="width:100%;border-collapse:collapse;font-size:.8rem">' + shownRows.map(row =>
                 `<tr><td style="padding:3px 0;font-weight:600;width:130px">${labels[row.id]}</td><td style="padding:3px 6px;color:#475569">${esc(row.note.replace(AUTO_NOTE + ' ', ''))}</td><td style="padding:3px 0;text-align:right;font-weight:700;white-space:nowrap">${formatNumberWithCommas(row.amount)}đ</td></tr>`).join('') +
             `<tr><td colspan="2" style="padding:4px 0;border-top:1px solid #cbd5e1;font-weight:700">Tổng thưởng tự động</td><td style="padding:4px 0;border-top:1px solid #cbd5e1;text-align:right;font-weight:800;color:#047857">${formatNumberWithCommas(total)}đ</td></tr></table>` + meetingNote;
     }
@@ -131,7 +178,7 @@
             `<label style="display:flex;flex-direction:column;gap:3px;font-weight:600">III. Tập trung làm việc<select id="${id('focus')}" data-new-input="focus" ${dis} style="padding:5px;border-radius:6px"><option value="pass" ${input.focus === 'pass' ? 'selected' : ''}>Không làm việc riêng — 2.000đ/giờ</option><option value="fail" ${input.focus === 'fail' ? 'selected' : ''}>Bị phát hiện làm việc riêng — 0đ</option></select></label>` +
             `<label style="display:flex;flex-direction:column;gap:3px;font-weight:600">VI. Nhận xét lớp<select id="${id('report')}" data-new-input="report" ${dis} style="padding:5px;border-radius:6px">${REPORT_OPTIONS.map(([key, label]) => `<option value="${key}" ${input.report === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` +
             `<label style="display:flex;align-items:center;gap:6px;font-weight:600;padding-bottom:5px"><input type="checkbox" id="${id('trial')}" data-new-input="trial" ${input.trial ? 'checked' : ''} ${dis}> Đang thử việc (không thưởng)</label></div>` +
-            '<div data-new-result></div>' +
+            '<div data-new-result></div>' + hoursTierBar(context, admin) +
             '<small style="display:block;margin-top:.4rem;color:#64748b">I: không nghỉ 4.000 · nghỉ báo trước ≥24h 2.000 · báo trễ <24h 1.000 · không phép 0. II: không trễ 2.000 · trễ ít (≤1/9 giờ làm và <5,5% số ca 90 phút) 1.000. X: họp đủ 3.000 · vắng có phép 1.000 · không phép 0; vắng họp 3 tháng liên tiếp cắt toàn bộ thưởng. Mọi mức nhân tổng giờ dạy. Lưu cùng bảng lương khi bấm Lưu & Tính.</small>';
     }
     function mountFor(context, settings = {}) {
@@ -151,8 +198,21 @@
         panel.innerHTML = mode() === 'new' ? newPanelHtml(context, newInput, admin)
             : '<strong>Chuyên cần chế độ cũ — tự động</strong><p data-attendance-hours></p><p data-attendance-result></p>' +
             '<p data-hours-bonus-result style="margin:.5rem 0 0;padding:.5rem;background:#ecfdf5;border-radius:6px"></p>' +
-            '<small>Tự cập nhật theo công và lịch của tháng. Mốc IX: từ 50 giờ 1.000đ/giờ, từ 65 giờ 2.000đ/giờ, trên 80 giờ 3.000đ/giờ. Lưu cùng bảng lương khi bấm Lưu & Tính. Bảng đã gửi được giữ nguyên đến khi gửi hiệu chỉnh.</small>';
+            hoursTierBar(context, admin) +
+            '<small>Tự cập nhật theo công và lịch của tháng. Lưu cùng bảng lương khi bấm Lưu & Tính. Bảng đã gửi được giữ nguyên đến khi gửi hiệu chỉnh.</small>';
         target.before(panel);
+        panel.addEventListener('click', event => {
+            if (!event.target.closest('[data-hours-edit]') || !admin || !global.HoursBonusConfig) return;
+            global.HoursBonusConfig.openEditor({
+                mode: mode(), month: reportMonth(),
+                onSaved: () => {
+                    const text = panel.querySelector('[data-hours-tier-text]');
+                    if (text) text.textContent = tierLine(mode());
+                    sync(context);
+                    if (context === 'modal') recalculateSalaryModal(); else calculateSalary();
+                }
+            });
+        });
         panel.addEventListener('change', event => {
             const field = event.target.dataset.newInput, editor = currentEditor(context);
             if (!field || !admin || !editor || global.__payrollWritePending) return;

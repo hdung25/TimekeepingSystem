@@ -1060,7 +1060,10 @@ service cloud.firestore {
         isAdmin() || (isCoreAssistant() && docId.matches('schedule_manifest.*'))
       );
       allow delete: if isAuthenticated() && isAdmin();
-      allow update: if isAuthenticated() && (isScheduleManager() || (
+      // Mốc thưởng IX (hours_bonus_policy, v298) là chính sách lương: chỉ Admin sửa.
+      allow update: if isAuthenticated() && (
+        (docId == 'hours_bonus_policy' && isAdmin()) ||
+        (docId != 'hours_bonus_policy' && isScheduleManager()) || (
         hasRole('receptionist_assistant') && docId == 'system'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'receptionistShifts',

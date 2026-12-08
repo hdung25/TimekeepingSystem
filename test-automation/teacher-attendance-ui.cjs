@@ -79,6 +79,27 @@ module.exports=async({env,admin,month,record,click,report,snapshot})=>{
  assert.equal(await admin.$eval('.modal-eval-note[data-index="0"]',e=>e.value),'fixture bonus','Admin note is kept');
  assert.match(await admin.$eval('.modal-eval-note[data-index="2"]',e=>e.value),/^Tự động CCL1:/);
  assert.match(await admin.$eval('#teacher-policy-editor',e=>e.innerText),/Tổng thưởng tự động/);
+ // v298: IX. Số giờ làm cũng tự động ở chế độ mới (4 giờ < mốc 50 giờ → 0đ).
+ assert.equal(await val(8),'0');
+ assert.equal(await admin.$eval('.modal-eval-amount[data-index="8"]',e=>e.readOnly),true,'IX tự động, không nhập tay');
+ assert.match(await admin.$eval('.modal-eval-note[data-index="8"]',e=>e.value),/^Thưởng tổng giờ tự động: 4 giờ × 0đ\/giờ/);
+ assert.match(await admin.$eval('#teacher-policy-editor',e=>e.innerText),/IX\. Số giờ làm/);
+ assert.equal(await admin.$('.modal-eval-rate[data-index="8"]'),null,'IX không còn ô đơn giá nhập tay');
+ // v298: Admin chỉnh mốc IX ngay trong bảng lương; lưu theo tháng, tính lại ngay, không ghi bảng lương.
+ assert.match(await admin.$eval('#teacher-policy-editor [data-hours-tier-text]',e=>e.textContent),/từ 50 giờ 1\.000đ\/giờ, từ 65 giờ 2\.000đ\/giờ, từ 80 giờ 3\.000đ\/giờ/);
+ await admin.click('#teacher-policy-editor [data-hours-edit]');await admin.waitForSelector('.hbc-box');
+ assert.equal(await admin.$eval('#hbc-from',e=>e.value),month,'mặc định áp dụng từ tháng đang tính');
+ await admin.$eval('.hbc-row [data-h]',e=>{e.value='1';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ await admin.$eval('.hbc-row [data-r]',e=>{e.value='1.500';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ assert.match(await admin.$eval('[data-try-out]',e=>e.textContent),/70 giờ × 2\.000đ/);
+ await admin.click('.hbc-save');await admin.waitForFunction(()=>!document.querySelector('.hbc-box'));
+ await admin.waitForFunction(()=>document.querySelector('.modal-eval-amount[data-index="8"]').value==='6,000');
+ let policyDoc;await env.withSecurityRulesDisabled(async c=>{policyDoc=(await c.firestore().doc('settings/hours_bonus_policy').get()).data();});
+ assert.equal(policyDoc.versions[0].from,month);assert.equal(policyDoc.versions[0].new[0].rate,1500);assert.equal(policyDoc.versions[0].old[2].strictlyAbove,true,'chế độ cũ giữ nguyên');
+ assert.match(await admin.$eval('#teacher-policy-editor [data-hours-tier-text]',e=>e.textContent),/từ 1 giờ 1\.500đ\/giờ/);
+ assert.deepEqual(await read(),original,'chỉnh mốc không ghi bảng lương');
+ await env.withSecurityRulesDisabled(c=>c.firestore().doc('settings/hours_bonus_policy').delete());
+ await admin.evaluate(()=>{HoursBonusConfig._state.data=null;});await open();assert.equal(await val(8),'0');
  await (await admin.$('#teacher-policy-editor')).screenshot({path:require('node:path').join(__dirname,'../scratch/automatic-attendance-new.png')});
  assert.deepEqual(await read(),original,'viewing new-mode calculation never writes salary');
  const fullNet=(await snapshot(admin)).gv.netPay;
@@ -96,6 +117,7 @@ module.exports=async({env,admin,month,record,click,report,snapshot})=>{
  await open();await admin.click('#teacher-policy-trial');
  for(const i of [0,1,2,5])assert.equal(await val(i),'0','thử việc: no bonus');
  assert.match(await admin.$eval('#teacher-policy-editor',e=>e.innerText),/Cắt toàn bộ thưởng/);
+ assert.match(await admin.$eval('.modal-eval-note[data-index="8"]',e=>e.value),/cắt thưởng \(Đang thử việc/,'IX theo điều kiện cắt thưởng');
  await save();const trial=await read();
  assert.equal(row(trial,0).amount,0);assert.equal(trial.giao_vien.newModePolicy.trial,true);
  assert.deepEqual(trial.published,saved.published,'received payslip is never rewritten');

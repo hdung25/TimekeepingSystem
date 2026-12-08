@@ -4040,7 +4040,7 @@ function calculateSalary() {
     const teacherAutoRow = window.currentLoadedRoleKey !== 'tiep_tan'
         ? window.TeacherAttendanceEditor?.getRow(activeAttendanceSettings, 'main') : null;
     const teacherHoursBonusRow = window.currentLoadedRoleKey !== 'tiep_tan'
-        ? window.TeacherAttendanceEditor?.getHoursBonusRow(activeAttendanceSettings) : null;
+        ? window.TeacherAttendanceEditor?.getHoursBonusRow(activeAttendanceSettings, 'main') : null;
     if (teacherAutoRow || teacherHoursBonusRow) window.TeacherAttendanceEditor?.sync('main');
     const automaticAttendance = savedAttendance?.manual !== true && (!savedAttendance || savedAttendance.amount === undefined || String(savedAttendance.note || '').startsWith('Thưởng chuyên cần:'));
     if (!teacherAutoRow && attRate > 0 && evalAmounts.length > 0 && automaticAttendance && evalAmounts[0].dataset.manualEdited !== 'true' && document.activeElement !== evalAmounts[0]) {
@@ -4959,6 +4959,8 @@ async function loadSalarySettings(isCurrent = null) {
     const loadedTeachingMode = window.currentUserContext?.teachingMode;
     if (['old', 'new'].includes(loadedTeachingMode) && (roleKey === 'giao_vien' || hasTeaching)) {
         try {
+            // Mốc IX chỉnh trong app (v298): 1 lần đọc mỗi phiên, phải có trước khi tính lương.
+            if (window.HoursBonusConfig) await window.HoursBonusConfig.load();
             window.currentMeetingPayrollSummary = await loadMeetingPayrollSummary(staffId, monthStr, window.currentUserContext);
             if (!canCommit()) return;
             if (loadedTeachingMode === 'new') {
@@ -8295,6 +8297,7 @@ async function populateModalCurrentTab() {
     let meetingPayrollSummary = null;
     if (window.modalActiveRole !== 'tiep-tan' && ['old', 'new'].includes(window.currentUserContext?.teachingMode)) {
         try {
+            if (window.HoursBonusConfig) await window.HoursBonusConfig.load();
             meetingPayrollSummary = await loadMeetingPayrollSummary(staffId, monthStr, window.currentUserContext);
             if (window.currentUserContext?.teachingMode === 'new' && window.currentMeetingHistory?.scope !== window.currentReportScope) {
                 window.currentMeetingHistory = await loadMeetingStateHistory(staffId, monthStr, window.currentUserContext, window.currentReportScope);
@@ -8802,7 +8805,7 @@ async function populateModalCurrentTab() {
             if (!isRecep) {
                 if (lockedMeetingRow) autoRateText = `${formatNumberWithCommas(saved.rate || 0)} · tự động theo họp`;
                 else if (criteriaIndex === 0 && ['old', 'new'].includes(teachingMode)) autoRateText = 'Tự động (ô trên)';
-                else if (criteriaIndex === 8 && window.TeacherAttendanceEditor?.getHoursBonusRow(roleSettings)) autoRateText = 'Tự động theo mốc giờ';
+                else if (criteriaIndex === 8 && window.TeacherAttendanceEditor?.getHoursBonusRow(roleSettings, 'modal')) autoRateText = 'Tự động theo mốc giờ';
                 else if (teachingMode === 'new' && (window.TeacherAttendanceEditor?.NEW_IDS || []).includes(criteriaIndex)) autoRateText = 'Tự động (ô trên)';
             }
             const rateValue = !isRecep && !autoRateText && !saved.automatic ? parseEvaluationRate(saved.rate) : null;
@@ -11455,7 +11458,7 @@ function getCurrentCalculationPayload(role) {
                 evalItems.push({ id: row.id, label: policyLabels[row.id][0], title: policyLabels[row.id][1], amount: row.amount, note: row.note });
             }
         });
-        const hoursBonusRow = window.TeacherAttendanceEditor?.getHoursBonusRow(roleSettings);
+        const hoursBonusRow = window.TeacherAttendanceEditor?.getHoursBonusRow(roleSettings, isActiveRole ? 'main' : '');
         if (hoursBonusRow) {
             const hoursBonusItem = evalItems.find(item => Number(item.id) === 8);
             if (hoursBonusItem) {

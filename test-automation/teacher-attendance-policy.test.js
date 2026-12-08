@@ -50,7 +50,19 @@ for(const [h,a] of [[49.99,0],[50,50000],[64,64000],[65,130000],[80,160000],[81,
 for(const [h,a] of [[49.99,0],[50,50000],[50.5,50500],[64.99,64990],[65,130000],[80,160000],[80.01,240030]]) {
     assert.equal(automaticHoursBonus('old',stats(h)).amount,a,'automatic IX at ' + h + ' hours');
 }
-assert.equal(automaticHoursBonus('new',stats(80)),null,'new mode does not receive old-mode total-hours tiers');
+// v298: chế độ mới cũng có IX, cùng mốc giờ; bị cắt toàn bộ thưởng thì IX = 0.
+// Chế độ mới: TỪ 80 giờ là 3.000đ/giờ (chế độ cũ là TRÊN 80 giờ).
+for(const [h,a] of [[49.99,0],[50,50000],[64.99,64990],[65,130000],[79.99,159980],[80,240000],[90,270000]]) {
+    assert.equal(automaticHoursBonus('new',stats(h)).amount,a,'new-mode IX at ' + h + ' hours');
+}
+assert.equal(automaticHoursBonus('old',stats(80)).amount,160000,'old mode keeps >80h for 3.000đ');
+assert.equal(automaticHoursBonus('new',stats(70),{hoursBonusPolicy:{tiers:[{minHours:40,rate:500}]}}).amount,35000,'configured tiers override new-mode defaults');
+const cutIx=automaticHoursBonus('new',stats(70),{},{cut:['Đang thử việc: không áp dụng thưởng']});
+assert.equal(cutIx.amount,0,'new-mode IX follows the CCL1 cut');
+assert.match(cutIx.note,/cắt thưởng \(Đang thử việc/);
+assert.equal(automaticHoursBonus('old',stats(70),{},{cut:['x']}).amount,140000,'old mode ignores new-mode cut');
+assert.equal(automaticHoursBonus('new',stats(80),{hoursBonusPolicy:{enabled:false}}),null,'explicitly disabled IX stays disabled in new mode');
+assert.equal(automaticHoursBonus('',stats(80)),null,'unclassified teachers get no automatic IX');
 assert.equal(automaticHoursBonus('old',stats(80),{hoursBonusPolicy:{enabled:false}}),null,'explicitly disabled IX stays disabled');
 assert.equal(automaticHoursBonus('old',stats(55),{hoursBonusPolicy:{tiers:[{minHours:50,rate:1500}]}}).amount,82500,'monthly IX tiers can override defaults');
 const meeting={...old,attendance:false,meetingEnabled:true};
