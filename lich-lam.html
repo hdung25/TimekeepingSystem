@@ -1068,6 +1068,191 @@
             font-size: 0.67rem;
         }
 
+        /* v302: ô tìm GV thay + ô chọn có tìm kiếm trong popup Đổi lớp / Chuyển GV */
+        .replacement-target-panel .replacement-search {
+            margin-top: 10px;
+        }
+
+        .replacement-candidate[hidden] {
+            display: none;
+        }
+
+        .replacement-candidate.kn-active {
+            outline: 2px solid #059669;
+            outline-offset: -2px;
+            background: #DCFCE7;
+        }
+
+        .replacement-candidate small.is-busy {
+            color: #B45309;
+        }
+
+        .transfer-picker {
+            position: relative;
+            margin-top: 5px;
+            font-weight: 400;
+        }
+
+        .transfer-picker.is-open {
+            z-index: 5;
+        }
+
+        .transfer-picker-box {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .transfer-picker-icon {
+            position: absolute;
+            left: 10px;
+            color: #64748B;
+            font-size: 1rem;
+            pointer-events: none;
+        }
+
+        .transfer-picker-box input[type="search"] {
+            width: 100%;
+            height: 40px;
+            box-sizing: border-box;
+            padding: 0 34px 0 30px;
+            border: 1px solid #CBD5E1;
+            border-radius: 9px;
+            background: #fff;
+            color: #0F172A;
+            font: inherit;
+            font-size: 0.88rem;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        .transfer-picker-box input[type="search"]::-webkit-search-cancel-button {
+            display: none;
+        }
+
+        .transfer-picker-box input[type="search"]:focus {
+            outline: none;
+            border-color: #10B981;
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, .18);
+        }
+
+        .transfer-picker.is-picked input[type="search"] {
+            border-color: #34D399;
+            background: #F0FDF4;
+            font-weight: 700;
+        }
+
+        .transfer-picker.has-warning input[type="search"] {
+            border-color: #F59E0B;
+            background: #FFFBEB;
+        }
+
+        .transfer-picker.is-disabled input[type="search"] {
+            background: #F1F5F9;
+            color: #94A3B8;
+            cursor: not-allowed;
+        }
+
+        .transfer-picker-clear {
+            position: absolute;
+            right: 5px;
+            width: 30px;
+            height: 30px;
+            border: 0;
+            border-radius: 8px;
+            background: #E2E8F0;
+            color: #334155;
+            font-size: 1.05rem;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .transfer-picker-status {
+            min-height: 0;
+            margin-top: 3px;
+            line-height: 1.3;
+            color: #64748B;
+            font-size: 0.72rem;
+            font-weight: 600;
+        }
+
+        .transfer-picker.has-warning .transfer-picker-status {
+            color: #B45309;
+        }
+
+        .transfer-picker-list {
+            position: absolute;
+            top: calc(100% + 2px);
+            left: 0;
+            right: 0;
+            display: grid;
+            gap: 4px;
+            max-height: min(300px, 50vh);
+            padding: 4px;
+            overflow-y: auto;
+            border: 1px solid #CBD5E1;
+            border-radius: 10px;
+            background: #fff;
+            box-shadow: 0 10px 24px rgba(15, 23, 42, .12);
+            overscroll-behavior: contain;
+        }
+
+        .transfer-picker-list[hidden],
+        .transfer-picker-item[hidden],
+        .transfer-picker-empty[hidden] {
+            display: none;
+        }
+
+        .transfer-picker-item {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 1px;
+            min-height: 40px;
+            padding: 7px 10px;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            background: transparent;
+            color: #0F172A;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .transfer-picker-item strong {
+            font-size: 0.86rem;
+            font-weight: 700;
+        }
+
+        .transfer-picker-item small {
+            color: #64748B;
+            font-size: 0.72rem;
+        }
+
+        .transfer-picker-item em {
+            color: #B45309;
+            font-size: 0.72rem;
+            font-style: normal;
+            font-weight: 600;
+        }
+
+        .transfer-picker-item:hover,
+        .transfer-picker-item.is-active {
+            border-color: #34D399;
+            background: #ECFDF5;
+        }
+
+        .transfer-picker-item.is-selected strong::after {
+            content: " ✓";
+            color: #059669;
+        }
+
+        .transfer-picker-empty {
+            padding: 10px;
+            color: #64748B;
+            font-size: 0.78rem;
+        }
+
         .no-absence-hint {
             color: #8A9893;
             font-size: 0.7rem;
@@ -2772,7 +2957,7 @@
     </div>
     <script src="js/ui-service.js?v=20260912-schedule-blank-guard-v1"></script><script src="js/search-keynav.js?v=20261208-subject-stop-v297"></script>
     <script src="js/main.js?v=20261130-cost-v1"></script>
-    <script src="js/schedule.js?v=20261208-subject-stop-v297"></script>
+    <script src="js/schedule.js?v=20261215-transfer-search-v302"></script>
     <script src="js/center-holidays.js?v=20261207-holidays-v288"></script>
     <script src="js/schedule-inheritance.js?v=20260929-inherit-v1"></script>
     <script src="js/schedule-carryover.js?v=20261208-week-sync-v293"></script>

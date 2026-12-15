@@ -25,7 +25,8 @@
     "test:in-shift-ui": "firebase emulators:exec --only auth,firestore --project demo-timekeeping --config ../firebase.browser.json \"node in-shift-teaching-ui.cjs\"",
     "test:in-shift-request-ui": "firebase emulators:exec --only auth,firestore --project demo-timekeeping --config ../firebase.browser.json \"node in-shift-request-ui.cjs\"",
     "test:overlap-ui": "firebase emulators:exec --only auth,firestore --project demo-timekeeping --config ../firebase.browser.json \"node add-session-overlap-merge-ui.cjs\"",
-    "test:report-delete-ui": "node report-delete-browser.cjs"
+    "test:report-delete-ui": "node report-delete-browser.cjs",
+    "test:transfer-search-ui": "firebase emulators:exec --only auth,firestore --project demo-timekeeping --config ../firebase.browser.json \"node teacher-transfer-search-ui.cjs\""
   },
   "keywords": [],
   "author": "",

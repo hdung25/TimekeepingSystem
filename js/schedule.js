@@ -2165,19 +2165,30 @@ function replacementTargetPickerMarkup() {
     const state = teacherShiftManagerState;
     const target = teacherManagerReplacementTarget();
     if (!state || !target) return '';
-    const candidates = state.teachers
-        .filter(teacher => teacher?.id && !state.mainIds.includes(String(teacher.id)));
+    const candidates = sortTeachersByGivenName(state.teachers
+        .filter(teacher => teacher?.id && !state.mainIds.includes(String(teacher.id))));
+    // Ô tìm gắn với đúng GV nghỉ đang chọn người thay; đổi sang GV khác thì bắt đầu lại từ ô trống.
+    const query = state.search?.replacementFor === String(target.id) ? (state.search.replacement || '') : '';
+    const busy = scheduleBusyTeachersDuring(state.dayData, state.originalRow, { section: state.caType, index: state.index });
+    let visible = 0;
     const cards = candidates.map(teacher => {
         const substitute = state.substituteById.get(String(teacher.id));
         const alreadyAssigned = (substitute?.replacesTeacherIds || []).map(String).includes(String(target.id));
-        return `<button type="button" class="replacement-candidate${alreadyAssigned ? ' is-selected' : ''}" data-action="assign-replacement" data-substitute-id="${scheduleEscapeAttr(teacher.id)}" data-main-id="${scheduleEscapeAttr(target.id)}">
-            <span><strong>${scheduleEscapeHTML(teacher.name || teacher.username || 'Chưa đặt tên')}</strong><small>${scheduleEscapeHTML(getTeachingRoleLabel(teacher))}</small></span>
+        const name = teacher.name || teacher.username || 'Chưa đặt tên';
+        const searchable = normalizeTeacherRosterSearch(`${name} ${teacher.username || ''}`);
+        const show = scheduleSearchMatches(searchable, query);
+        if (show) visible += 1;
+        const busyAt = busy.get(String(teacher.id));
+        const detail = [getTeachingRoleLabel(teacher), busyAt ? `⚠ Trùng giờ: ${busyAt}` : ''].filter(Boolean).join(' · ');
+        return `<button type="button" class="replacement-candidate${alreadyAssigned ? ' is-selected' : ''}" data-action="assign-replacement" data-substitute-id="${scheduleEscapeAttr(teacher.id)}" data-main-id="${scheduleEscapeAttr(target.id)}" data-search="${scheduleEscapeAttr(searchable)}" ${show ? '' : 'hidden'}>
+            <span><strong>${scheduleEscapeHTML(name)}</strong><small${busyAt ? ' class="is-busy"' : ''}>${scheduleEscapeHTML(detail)}</small></span>
             <b>${alreadyAssigned ? 'Đã chọn' : 'Chọn'}</b>
         </button>`;
     }).join('');
     return `<section class="replacement-target-panel" aria-live="polite">
         <div class="replacement-target-head"><div><strong>Chọn GV thay cho ${scheduleEscapeHTML(target.name)}</strong><span>Người được chọn sẽ được gắn đúng ca nghỉ này.</span></div><button type="button" data-action="cancel-replacement-target">Hủy</button></div>
-        <div class="replacement-candidate-list">${cards || '<div class="no-absence-hint">Không còn GV giảng dạy nào để chọn trong danh sách này. Hãy giữ trạng thái “Chưa có GV thay” và lưu ca.</div>'}</div>
+        ${candidates.length ? `<label class="teacher-search replacement-search"><span aria-hidden="true">⌕</span><input type="search" data-action="replacement-search" data-main-id="${scheduleEscapeAttr(target.id)}" value="${scheduleEscapeAttr(query)}" placeholder="Gõ tên GV thay để tìm nhanh…" autocomplete="off" spellcheck="false"></label>` : ''}
+        <div class="replacement-candidate-list">${cards || '<div class="no-absence-hint">Không còn GV giảng dạy nào để chọn trong danh sách này. Hãy giữ trạng thái “Chưa có GV thay” và lưu ca.</div>'}${candidates.length ? `<div class="no-absence-hint" data-replacement-empty ${visible ? 'hidden' : ''}>Không tìm thấy GV khớp. Thử gõ ít chữ hơn.</div>` : ''}</div>
     </section>`;
 }
 
@@ -2723,13 +2734,15 @@ function teacherShiftManagerMarkup() {
     const substitutes = teacherManagerSubEntries();
     const absent = teacherManagerAbsentMainEntries();
     const dropouts = teacherManagerDropoutEntries(state);
-    const primaryRoster = state.teachers.map(teacher => teacherRosterItem(
+    // Xếp theo tên (chữ cuối) cho dễ dò bằng mắt; ô tìm phía trên vẫn lọc như cũ.
+    const rosterTeachers = sortTeachersByGivenName(state.teachers);
+    const primaryRoster = rosterTeachers.map(teacher => teacherRosterItem(
         teacher,
         'main',
         state.mainIds.includes(teacher.id),
         state.isPast
     )).join('');
-    const substituteRoster = state.teachers
+    const substituteRoster = rosterTeachers
         .filter(teacher => !state.mainIds.includes(teacher.id))
         .map(teacher => teacherRosterItem(teacher, 'substitute', state.substituteIds.includes(teacher.id), false))
         .join('');
@@ -2796,6 +2809,55 @@ function applyTeacherRosterFilter(kind) {
     });
     const empty = list.querySelector(`[data-roster-empty="${kind}"]`);
     if (empty) empty.hidden = visibleCount > 0;
+}
+
+function applyReplacementCandidateFilter(input) {
+    const panel = input?.closest?.('.replacement-target-panel');
+    if (!panel) return;
+    let visible = 0;
+    let first = null;
+    panel.querySelectorAll('.replacement-candidate').forEach(card => {
+        card.hidden = !scheduleSearchMatches(card.dataset.search, input.value);
+        card.classList.remove('kn-active');
+        if (!card.hidden) { visible += 1; if (!first) first = card; }
+    });
+    const empty = panel.querySelector('[data-replacement-empty]');
+    if (empty) empty.hidden = visible > 0;
+    // Gõ tên → người đầu tiên sáng sẵn, Enter là chọn (giống các ô tìm khác trong app).
+    if (first && String(input.value || '').trim()) first.classList.add('kn-active');
+}
+
+function handleReplacementSearchKeydown(event) {
+    const input = event.target;
+    if (input?.dataset?.action !== 'replacement-search') return false;
+    if (event.isComposing || event.keyCode === 229) return true;
+    if (event.key === 'Escape') {
+        // Esc lần 1 xóa chữ đang gõ; ô đã trống thì Esc hoạt động như cũ (đóng popup).
+        if (!input.value) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return false;
+    const panel = input.closest('.replacement-target-panel');
+    const cards = Array.from(panel?.querySelectorAll('.replacement-candidate') || []).filter(card => !card.hidden);
+    event.preventDefault();
+    event.stopPropagation();
+    if (!cards.length) return true;
+    const current = cards.findIndex(card => card.classList.contains('kn-active'));
+    if (event.key === 'Enter') {
+        const target = current >= 0 ? cards[current] : (cards.length === 1 ? cards[0] : null);
+        if (target) target.click();
+        return true;
+    }
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    const next = current === -1 ? (step > 0 ? 0 : cards.length - 1) : (current + step + cards.length) % cards.length;
+    cards.forEach(card => card.classList.remove('kn-active'));
+    cards[next].classList.add('kn-active');
+    cards[next].scrollIntoView?.({ block: 'nearest' });
+    return true;
 }
 
 function syncTeacherShiftManagerChrome() {
@@ -2880,6 +2942,272 @@ function renderTeacherShiftManager() {
     syncTeacherShiftManagerChrome();
 }
 
+// ===== Ô chọn người có tìm kiếm (chị Diễm 15/12/2026: "cho chị nút tra… lướt tên loạn não") =====
+// Gõ vài chữ (không dấu cũng được, thứ tự từ tùy ý: "giau", "ngoc giau", "dung39") là lọc ngay.
+// Danh sách xếp theo TÊN (chữ cuối) như cách gọi ở trung tâm: Anh, Dũng, Giàu, Huy…
+function scheduleSearchMatches(searchText, query) {
+    const tokens = normalizeTeacherRosterSearch(query).split(/\s+/).filter(Boolean);
+    const haystack = String(searchText || '');
+    return tokens.every(token => haystack.includes(token));
+}
+
+function scheduleGivenNameKey(teacher) {
+    const name = String(teacher?.name || teacher?.username || '').trim();
+    const words = name.split(/\s+/);
+    return normalizeTeacherRosterSearch(`${words[words.length - 1] || ''} ${name}`);
+}
+
+function sortTeachersByGivenName(list) {
+    return (Array.isArray(list) ? list : []).slice().sort((a, b) =>
+        scheduleGivenNameKey(a).localeCompare(scheduleGivenNameKey(b), 'vi'));
+}
+
+// GV đang có lịch ở một ca khác trùng giờ với ca đang xử lý → id → "E8 18:00–19:30".
+// Chỉ để NHẮC khi chọn người (không chặn), vì có thể người đó cũng đang được chuyển đi.
+function scheduleBusyTeachersDuring(dayData, sourceRow, skip = {}) {
+    const busy = new Map();
+    if (!dayData || !sourceRow || !window.TeacherShiftState) return busy;
+    SECTIONS.forEach(section => {
+        const rows = Array.isArray(dayData?.[section.key]) ? dayData[section.key] : [];
+        rows.forEach((row, index) => {
+            if (!row || (section.key === skip.section && index === skip.index)) return;
+            if (row.isClosed === true) return;
+            if (!_windowsOverlap(sourceRow.start, sourceRow.end, row.start, row.end)) return;
+            const people = [
+                ...window.TeacherShiftState.getMainTeachers(row),
+                ...window.TeacherShiftState.getSubstituteTeachers(row)
+            ];
+            people.forEach(person => {
+                const id = String(person?.id || '');
+                if (id && !busy.has(id)) busy.set(id, `${row.lop || 'Lớp khác'} ${row.start || '--:--'}–${row.end || '--:--'}`);
+            });
+        });
+    });
+    return busy;
+}
+
+function transferPickerMarkup(key, { placeholder, items, selected = null, disabled = false, emptyText }) {
+    const listId = `transfer-picker-list-${key}`;
+    const options = items.map(item => `<button type="button" role="option" tabindex="-1" class="transfer-picker-item" data-action="transfer-picker-pick" data-picker="${key}" data-value="${scheduleEscapeAttr(item.value)}" data-label="${scheduleEscapeAttr(item.label)}" data-search="${scheduleEscapeAttr(normalizeTeacherRosterSearch(item.search || item.label))}">
+            <strong>${scheduleEscapeHTML(item.label)}</strong>${item.detail ? `<small>${scheduleEscapeHTML(item.detail)}</small>` : ''}${item.warn ? `<em>${scheduleEscapeHTML(item.warn)}</em>` : ''}
+        </button>`).join('');
+    return `<div class="transfer-picker${selected ? ' is-picked' : ''}${disabled ? ' is-disabled' : ''}" data-transfer-picker="${key}">
+        <input type="hidden" data-action="transfer-${key}" value="${scheduleEscapeAttr(selected?.value || '')}">
+        <div class="transfer-picker-box">
+            <span class="transfer-picker-icon" aria-hidden="true">⌕</span>
+            <input type="search" data-action="transfer-picker-search" data-picker="${key}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${listId}" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="${scheduleEscapeAttr(placeholder)}" data-placeholder="${scheduleEscapeAttr(placeholder)}" value="${scheduleEscapeAttr(selected?.label || '')}" data-picked-label="${scheduleEscapeAttr(selected?.label || '')}" ${disabled ? 'disabled' : ''}>
+            <button type="button" class="transfer-picker-clear" data-action="transfer-picker-clear" data-picker="${key}" aria-label="Bỏ chọn" ${selected && !disabled ? '' : 'hidden'}>×</button>
+        </div>
+        <div class="transfer-picker-status" data-picker-status aria-live="polite"></div>
+        <div class="transfer-picker-list" id="${listId}" role="listbox" data-picker-list hidden>${options}<div class="transfer-picker-empty" data-picker-empty hidden>${scheduleEscapeHTML(emptyText || 'Không tìm thấy. Thử gõ ít chữ hơn.')}</div></div>
+    </div>`;
+}
+
+function transferPickerParts(scope, key) {
+    const root = scope?.querySelector?.(`[data-transfer-picker="${key}"]`);
+    if (!root) return null;
+    return {
+        root,
+        key,
+        hidden: root.querySelector(`[data-action="transfer-${key}"]`),
+        search: root.querySelector('[data-action="transfer-picker-search"]'),
+        clear: root.querySelector('[data-action="transfer-picker-clear"]'),
+        list: root.querySelector('[data-picker-list]'),
+        empty: root.querySelector('[data-picker-empty]'),
+        status: root.querySelector('[data-picker-status]'),
+        items: Array.from(root.querySelectorAll('.transfer-picker-item'))
+    };
+}
+
+function transferPickerVisibleItems(parts) {
+    return parts.items.filter(item => !item.hidden);
+}
+
+function setTransferPickerActive(parts, item, scroll = true) {
+    parts.items.forEach(other => {
+        const active = other === item;
+        other.classList.toggle('is-active', active);
+        other.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    if (item) {
+        if (!item.id) item.id = `transfer-pick-${parts.key}-${parts.items.indexOf(item)}`;
+        parts.search.setAttribute('aria-activedescendant', item.id);
+        if (scroll && typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'nearest' });
+    } else {
+        parts.search.removeAttribute('aria-activedescendant');
+    }
+}
+
+function filterTransferPicker(parts) {
+    const typed = parts.search.value;
+    // Vừa chọn xong (ô đang hiện đúng tên đã chọn) thì mở lại là thấy cả danh sách, không chỉ 1 người.
+    const query = parts.hidden.value && typed === parts.search.dataset.pickedLabel ? '' : typed;
+    let visible = 0;
+    parts.items.forEach(item => {
+        const show = scheduleSearchMatches(item.dataset.search, query);
+        item.hidden = !show;
+        item.classList.toggle('is-selected', !!parts.hidden.value && item.dataset.value === parts.hidden.value);
+        if (show) visible += 1;
+    });
+    if (parts.empty) parts.empty.hidden = visible > 0;
+    const visibleItems = transferPickerVisibleItems(parts);
+    const selectedItem = visibleItems.find(item => item.dataset.value === parts.hidden.value);
+    setTransferPickerActive(parts, query.trim() ? visibleItems[0] || null : selectedItem || null);
+    if (parts.status) {
+        parts.status.textContent = query.trim()
+            ? (visible ? `${visible} kết quả · ↑ ↓ để chọn, Enter để lấy` : '')
+            : `${parts.items.length} lựa chọn · gõ vài chữ để lọc nhanh`;
+    }
+}
+
+function openTransferPicker(parts) {
+    if (!parts || parts.search.disabled) return;
+    parts.list.hidden = false;
+    parts.search.setAttribute('aria-expanded', 'true');
+    parts.root.classList.add('is-open');
+    filterTransferPicker(parts);
+}
+
+function closeTransferPicker(parts) {
+    if (!parts) return;
+    parts.list.hidden = true;
+    parts.search.setAttribute('aria-expanded', 'false');
+    parts.root.classList.remove('is-open');
+    if (parts.status) parts.status.textContent = '';
+    setTransferPickerActive(parts, null, false);
+    // Đã chọn người mà gõ dở rồi bỏ đi → trả lại đúng tên đã chọn, không để ô hiện chữ lạ.
+    if (parts.hidden.value) parts.search.value = parts.search.dataset.pickedLabel || '';
+}
+
+function pickTransferPickerItem(parts, item) {
+    if (!parts || !item || parts.search.disabled) return;
+    parts.hidden.value = item.dataset.value || '';
+    parts.search.value = item.dataset.label || '';
+    parts.search.dataset.pickedLabel = item.dataset.label || '';
+    parts.root.classList.add('is-picked');
+    if (parts.clear) parts.clear.hidden = false;
+    closeTransferPicker(parts);
+    const warn = item.querySelector('em')?.textContent || '';
+    if (parts.status) parts.status.textContent = warn ? `Lưu ý: ${warn}` : '';
+    parts.root.classList.toggle('has-warning', !!warn);
+    // Điện thoại: chọn xong thì cất bàn phím để thấy phần còn lại của form.
+    if (window.matchMedia?.('(pointer: coarse)')?.matches) parts.search.blur();
+    parts.hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function clearTransferPicker(parts) {
+    if (!parts) return;
+    const had = !!parts.hidden.value;
+    parts.hidden.value = '';
+    parts.search.value = '';
+    parts.search.dataset.pickedLabel = '';
+    parts.root.classList.remove('is-picked', 'has-warning');
+    if (parts.clear) parts.clear.hidden = true;
+    if (parts.status) parts.status.textContent = '';
+    if (had) parts.hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function setTransferPickerDisabled(parts, disabled, disabledPlaceholder) {
+    if (!parts) return;
+    if (disabled) {
+        closeTransferPicker(parts);
+        clearTransferPicker(parts);
+    }
+    parts.search.disabled = disabled;
+    parts.root.classList.toggle('is-disabled', disabled);
+    parts.search.placeholder = disabled && disabledPlaceholder ? disabledPlaceholder : (parts.search.dataset.placeholder || '');
+}
+
+function handleTransferPickerKeydown(event, parts) {
+    if (event.isComposing || event.keyCode === 229) return; // bộ gõ Telex/VNI đang ghép chữ
+    const key = event.key;
+    if (key === 'Escape') {
+        if (!parts.list.hidden) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeTransferPicker(parts);
+        }
+        return;
+    }
+    if (key === 'Tab') { closeTransferPicker(parts); return; }
+    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (parts.list.hidden) {
+        if (key !== 'Enter') openTransferPicker(parts);
+        return;
+    }
+    const items = transferPickerVisibleItems(parts);
+    const current = items.findIndex(item => item.classList.contains('is-active'));
+    if (key === 'Enter') {
+        const target = current >= 0 ? items[current] : (items.length === 1 ? items[0] : null);
+        if (target) pickTransferPickerItem(parts, target);
+        return;
+    }
+    if (!items.length) return;
+    const step = key === 'ArrowDown' ? 1 : -1;
+    const next = current === -1 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length;
+    setTransferPickerActive(parts, items[next]);
+}
+
+function bindTransferPickers(overlay) {
+    const partsFor = element => {
+        const key = element?.closest?.('[data-transfer-picker]')?.dataset?.transferPicker;
+        return key ? transferPickerParts(overlay, key) : null;
+    };
+    // Bấm vào danh sách không làm ô tìm kiếm mất focus (để danh sách không tự đóng giữa chừng).
+    overlay.addEventListener('mousedown', event => {
+        if (event.target.closest?.('[data-picker-list]')) event.preventDefault();
+    });
+    overlay.addEventListener('click', event => {
+        const pick = event.target.closest?.('[data-action="transfer-picker-pick"]');
+        if (pick) { pickTransferPickerItem(partsFor(pick), pick); return; }
+        const clear = event.target.closest?.('[data-action="transfer-picker-clear"]');
+        if (clear) {
+            const parts = partsFor(clear);
+            clearTransferPicker(parts);
+            parts?.search.focus();
+            openTransferPicker(parts);
+            return;
+        }
+        const search = event.target.closest?.('[data-action="transfer-picker-search"]');
+        if (search) openTransferPicker(partsFor(search));
+    });
+    overlay.addEventListener('focusin', event => {
+        if (event.target?.dataset?.action !== 'transfer-picker-search') return;
+        const parts = partsFor(event.target);
+        openTransferPicker(parts);
+        if (parts?.hidden.value) { try { event.target.select(); } catch (_error) {} }
+    });
+    overlay.addEventListener('focusout', event => {
+        const parts = partsFor(event.target);
+        if (!parts) return;
+        setTimeout(() => {
+            if (!parts.root.isConnected || parts.root.contains(document.activeElement)) return;
+            closeTransferPicker(parts);
+        }, 120);
+    });
+    overlay.addEventListener('input', event => {
+        if (event.target?.dataset?.action !== 'transfer-picker-search') return;
+        const parts = partsFor(event.target);
+        if (!parts) return;
+        // Gõ chữ khác tên đã chọn = đang tìm người khác → bỏ lựa chọn cũ, tránh lưu nhầm người.
+        if (parts.hidden.value && parts.search.value !== parts.search.dataset.pickedLabel) {
+            parts.hidden.value = '';
+            parts.search.dataset.pickedLabel = '';
+            parts.root.classList.remove('is-picked', 'has-warning');
+            if (parts.clear) parts.clear.hidden = true;
+            parts.hidden.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        openTransferPicker(parts);
+    });
+    overlay.addEventListener('keydown', event => {
+        if (event.target?.dataset?.action !== 'transfer-picker-search') return;
+        const parts = partsFor(event.target);
+        if (parts) handleTransferPickerKeydown(event, parts);
+    });
+}
+
 let teacherTransferModalState = null;
 
 function getScheduleDateKeysInclusive(fromKey, toKey) {
@@ -2931,15 +3259,15 @@ function updateTeacherTransferModeHint() {
     const toLabel = modal.querySelector('[data-transfer-scope-label-text]');
     const hint = modal.querySelector('[data-transfer-mode-hint]');
     const replacementTitle = modal.querySelector('[data-transfer-replacement-title]');
-    const replacementSelect = modal.querySelector('[data-action="transfer-replacement"]');
+    const replacementPicker = transferPickerParts(modal, 'replacement');
     if (toLabel) toLabel.textContent = mode === 'permanent'
         ? 'Ngày cuối cập nhật các lịch đang có (bản ghi không hết hạn)'
         : 'Ngày kết thúc tạm thời';
-    if (replacementSelect) {
+    if (replacementPicker) {
         const isHandoff = sourceAction === 'handoff';
-        replacementSelect.disabled = !isHandoff;
-        if (!isHandoff) replacementSelect.value = '';
-        replacementSelect.style.background = isHandoff ? '#fff' : '#F1F5F9';
+        setTransferPickerDisabled(replacementPicker, !isHandoff, sourceAction
+            ? 'Không cần khi ghi Vắng'
+            : 'Chọn “Bàn giao cho GV tiếp quản” trước');
     }
     if (replacementTitle) replacementTitle.textContent = sourceAction === 'handoff'
         ? 'GV tiếp quản lớp nguồn '
@@ -2961,6 +3289,14 @@ function handleTeacherTransferModalChange(event) {
     if (['transfer-mode', 'transfer-source-action', 'transfer-teacher'].includes(event.target?.dataset?.action)) {
         updateTeacherTransferModeHint();
     }
+    // Vừa chọn "Bàn giao" → đưa con trỏ sang ô GV tiếp quản để gõ tên luôn (máy tính; điện thoại
+    // không tự bật bàn phím).
+    if (event.target?.dataset?.action === 'transfer-source-action' && event.target.value === 'handoff' &&
+        !window.matchMedia?.('(pointer: coarse)')?.matches) {
+        const modal = document.getElementById('teacher-transfer-overlay');
+        const parts = transferPickerParts(modal, 'replacement');
+        if (parts && !parts.hidden.value) parts.search.focus();
+    }
 }
 
 function openTeacherTransferModal(state) {
@@ -2981,6 +3317,35 @@ function openTeacherTransferModal(state) {
         return;
     }
     teacherTransferModalState = { state, targets };
+    const targetItems = targets.map(item => {
+        const row = item.row || {};
+        const teachers = window.TeacherShiftState
+            ? window.TeacherShiftState.getMainTeachers(row).map(person => person.name).filter(Boolean).join(', ')
+            : String(row.gv || '');
+        const sectionLabel = SECTIONS.find(section => section.key === item.section)?.label || '';
+        return {
+            value: item.value,
+            label: `${row.lop || 'Chưa chọn lớp'} · ${row.start || '--:--'}–${row.end || '--:--'}`,
+            detail: [sectionLabel, row.phong ? `P.${row.phong}` : '', teachers ? `GV: ${teachers}` : 'Chưa có GV'].filter(Boolean).join(' · '),
+            search: `${item.label} ${row.lop || ''} ${row.phong || ''} ${teachers}`
+        };
+    });
+    // Chỉ có một lớp đích thì chọn sẵn; nhiều lớp thì bắt buộc tự chọn để không chuyển nhầm lớp đầu danh sách.
+    const preselectedTarget = targetItems.length === 1 ? targetItems[0] : null;
+    const busyDuringSource = scheduleBusyTeachersDuring(state.dayData, state.originalRow, { section: state.caType, index: state.index });
+    const replacementItems = sortTeachersByGivenName(state.teachers
+        .filter(item => !state.mainIds.includes(item.id) && !state.substituteIds.includes(item.id)))
+        .map(item => {
+            const username = String(item.username || '').trim();
+            const busy = busyDuringSource.get(String(item.id));
+            return {
+                value: item.id,
+                label: item.name || item.username || item.id,
+                detail: [getTeachingRoleLabel(item), username ? `@${username}` : ''].filter(Boolean).join(' · '),
+                warn: busy ? `Đang có lịch trùng giờ: ${busy}` : '',
+                search: `${item.name || ''} ${username}`
+            };
+        });
     const todayKey = getLocalDateKey(new Date());
     const defaultFrom = state.dateKey >= todayKey ? state.dateKey : todayKey;
     const defaultTo = defaultFrom;
@@ -2996,17 +3361,27 @@ function openTeacherTransferModal(state) {
             <label style="font-size:.78rem;color:#334155;font-weight:700;">GV chuyển
                 <select data-action="transfer-teacher" style="display:block;width:100%;margin-top:5px;height:40px;border:1px solid #CBD5E1;border-radius:9px;padding:0 8px;background:#fff;">${mains.map(item => `<option value="${scheduleEscapeAttr(item.id)}">${scheduleEscapeHTML(item.name)}</option>`).join('')}</select>
             </label>
-            <label style="font-size:.78rem;color:#334155;font-weight:700;">Lớp đích
-                <select data-action="transfer-target" style="display:block;width:100%;margin-top:5px;height:40px;border:1px solid #CBD5E1;border-radius:9px;padding:0 8px;background:#fff;">${targets.map(item => `<option value="${scheduleEscapeAttr(item.value)}">${scheduleEscapeHTML(item.label)}</option>`).join('')}</select>
-            </label>
+            <div style="font-size:.78rem;color:#334155;font-weight:700;">Lớp đích <span style="color:#DC2626;">*</span>
+                ${transferPickerMarkup('target', {
+                    placeholder: 'Gõ tên lớp, giờ, phòng hoặc GV…',
+                    items: targetItems,
+                    selected: preselectedTarget,
+                    emptyText: 'Không có lớp nào khớp. Thử gõ tên lớp (vd: E8) hoặc giờ (vd: 18:00).'
+                })}
+            </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px;">
             <label style="font-size:.78rem;color:#334155;font-weight:700;">Xử lý lớp nguồn <span style="color:#DC2626;">*</span>
                 <select data-action="transfer-source-action" style="display:block;width:100%;margin-top:5px;height:40px;border:1px solid #CBD5E1;border-radius:9px;padding:0 8px;background:#fff;"><option value="">— Chọn cách xử lý —</option><option value="handoff">Bàn giao cho GV tiếp quản</option><option value="absence-vp">Giữ lịch nguồn · Vắng có phép</option><option value="absence-vdx">Giữ lịch nguồn · Vắng đột xuất</option></select>
             </label>
-            <label style="font-size:.78rem;color:#334155;font-weight:700;"><span data-transfer-replacement-title>GV tiếp quản lớp nguồn</span>
-                <select data-action="transfer-replacement" disabled style="display:block;width:100%;margin-top:5px;height:40px;border:1px solid #CBD5E1;border-radius:9px;padding:0 8px;background:#F1F5F9;"><option value="">— Chọn khi bàn giao —</option>${state.teachers.filter(item => !state.mainIds.includes(item.id) && !state.substituteIds.includes(item.id)).map(item => `<option value="${scheduleEscapeAttr(item.id)}">${scheduleEscapeHTML(item.name || item.id)}</option>`).join('')}</select>
-            </label>
+            <div style="font-size:.78rem;color:#334155;font-weight:700;"><span data-transfer-replacement-title>GV tiếp quản lớp nguồn</span>
+                ${transferPickerMarkup('replacement', {
+                    placeholder: 'Gõ tên GV để tìm (vd: giau, ngan)…',
+                    items: replacementItems,
+                    disabled: true,
+                    emptyText: 'Không tìm thấy GV này. Thử gõ ít chữ hơn hoặc bấm “Làm mới” danh bạ ở popup lịch.'
+                })}
+            </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px;">
             <label style="font-size:.78rem;color:#334155;font-weight:700;">Loại điều chuyển
@@ -3034,6 +3409,7 @@ function openTeacherTransferModal(state) {
         if (event.target.closest('[data-action="submit-transfer"]')) submitTeacherTransferModal();
     });
     overlay.addEventListener('change', handleTeacherTransferModalChange);
+    bindTransferPickers(overlay);
     document.body.appendChild(overlay);
     updateTeacherTransferModeHint();
 }
@@ -3071,6 +3447,18 @@ async function submitTeacherTransferModal() {
     const modalState = teacherTransferModalState;
     if (!modal || !modalState?.state) return;
     const state = modalState.state;
+    // Gõ tên vào ô tìm nhưng chưa bấm chọn → đừng lưu như thể ô đó để trống (dễ bàn giao thiếu người).
+    const unpicked = ['target', 'replacement']
+        .map(key => transferPickerParts(modal, key))
+        .find(parts => parts && !parts.search.disabled && !parts.hidden.value && parts.search.value.trim());
+    if (unpicked) {
+        UIService.toast(unpicked.key === 'target'
+            ? 'Ô “Lớp đích” mới gõ chữ, chưa bấm chọn lớp trong danh sách.'
+            : 'Ô “GV tiếp quản” mới gõ chữ, chưa bấm chọn tên trong danh sách.', 'warning');
+        unpicked.search.focus();
+        openTransferPicker(unpicked);
+        return;
+    }
     const mode = modal.querySelector('[data-action="transfer-mode"]')?.value || 'temporary';
     const teacherId = modal.querySelector('[data-action="transfer-teacher"]')?.value || '';
     const targetValue = modal.querySelector('[data-action="transfer-target"]')?.value || '';
@@ -3091,12 +3479,22 @@ async function submitTeacherTransferModal() {
         : null;
     const dateKeys = getScheduleDateKeysInclusive(fromKey, scopeToKey);
     if (!teacher || !target || !sourceDisposition || !dateKeys.length || reason.length < 3) {
-        UIService.toast('Vui lòng chọn GV, lớp đích, cách xử lý lớp nguồn, khoảng ngày hợp lệ và nhập lý do.', 'warning');
+        // Nói đúng ô còn thiếu và đưa con trỏ tới đó, thay vì liệt kê chung chung.
+        const missing = !teacher ? { text: 'Chọn GV chuyển.', selector: '[data-action="transfer-teacher"]' }
+            : !target ? { text: 'Chọn lớp đích (gõ tên lớp để tìm).', selector: '[data-transfer-picker="target"] [data-action="transfer-picker-search"]' }
+                : !sourceDisposition ? { text: 'Chọn cách xử lý lớp nguồn.', selector: '[data-action="transfer-source-action"]' }
+                    : !dateKeys.length ? { text: 'Khoảng ngày chưa hợp lệ: ngày kết thúc phải từ ngày bắt đầu trở đi và không quá 31 ngày.', selector: '[data-action="transfer-scope-to"]' }
+                        : { text: 'Nhập lý do điều chuyển (ít nhất 3 ký tự).', selector: '[data-action="transfer-reason"]' };
+        UIService.toast(missing.text, 'warning');
+        const field = modal.querySelector(missing.selector);
+        if (field && !field.disabled) { try { field.focus(); } catch (_error) {} }
         return;
     }
     const sourceHasAnotherMain = state.mainIds.some(id => String(id) !== String(teacherId));
     if (sourceDisposition === 'handoff' && !sourceHasAnotherMain && !replacement) {
         UIService.toast('Lớp nguồn chỉ có GV này. Hãy chọn GV tiếp quản hoặc chọn Vắng có phép/Vắng đột xuất.', 'warning');
+        const parts = transferPickerParts(modal, 'replacement');
+        if (parts && !parts.search.disabled) { parts.search.focus(); openTransferPicker(parts); }
         return;
     }
     if (dateKeys.length > 31) {
@@ -3498,6 +3896,12 @@ function handleTeacherShiftManagerInput(event) {
         if (status) status.reason = input.value.slice(0, 300);
         return;
     }
+    if (input.dataset.action === 'replacement-search') {
+        teacherShiftManagerState.search.replacement = input.value;
+        teacherShiftManagerState.search.replacementFor = String(input.dataset.mainId || '');
+        applyReplacementCandidateFilter(input);
+        return;
+    }
     if (input.dataset.action !== 'roster-search') return;
     const kind = input.dataset.kind === 'substitute' ? 'substitute' : 'main';
     teacherShiftManagerState.search[kind] = input.value;
@@ -3505,6 +3909,7 @@ function handleTeacherShiftManagerInput(event) {
 }
 
 function trapTeacherManagerFocus(event) {
+    if (handleReplacementSearchKeydown(event)) return;
     if (event.target?.matches?.('.attendance-person-tab[role="tab"]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
         const tabs = Array.from(event.currentTarget.querySelectorAll('.attendance-person-tab[role="tab"]:not([disabled])'));
         const currentIndex = tabs.indexOf(event.target);
@@ -3670,7 +4075,7 @@ window.openGVPicker = async function (compositeKey, caType, index, fieldType, tr
             originalSubstituteIds,
             activeTab: fieldType === 'gvThayTe' ? 'substitute' : 'main',
             replacementTargetId: '',
-            search: { main: '', substitute: '' },
+            search: { main: '', substitute: '', replacement: '', replacementFor: '' },
             directoryRefreshing: false,
             directoryError: teacherDirectoryResult.error?.message || '',
             directoryLoadedAt: teacherDirectoryResult.error ? 0 : Date.now(),
